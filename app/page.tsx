@@ -67,15 +67,11 @@ export default async function LoginPage({
           </nav>
         </div>
         <div>
-          <p className="eyebrow">Provider desk</p>
           <h1>Who is on the line, and when they renew.</h1>
           <p className="lede">
             Each ISP picks a plan from its subscriber base. Pro holds 500, Ultra holds 1,000, and Premium runs from
             3,000 to 30,000.
           </p>
-          <div className="login-demo">
-            <DemoVideo variant="hero" />
-          </div>
           <div className="login-stats">
             <div>
               <b>{formatInr(CATALOG.pro.price)}</b>
