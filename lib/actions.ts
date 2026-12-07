@@ -1869,7 +1869,8 @@ export async function registerProvider(
   }
   if (!mailReady) {
     await setSession(userId);
-    redirect(`/provider/upgrade?notice=${encodeURIComponent(await finishSignup(userId))}`);
+    await finishSignup(userId);
+    redirect("/provider?welcome=1");
   }
   const sent = await sendConfirmLink(userId, email, isp, name);
   if (!sent.ok) {
@@ -1902,7 +1903,7 @@ async function finishSignup(userId: number) {
   const added = getPlatformProfile().gstin ? gstAdded(planFee) : null;
   const fee = added ? `${formatInr(planFee)} + GST ${formatInr(added.tax)}` : formatInr(planFee);
   const welcomeTitle = "Welcome to Zignal Connect";
-  const welcomeBody = `Your desk for ${desk.name} is open on ${chosen.label} ${termLabel.toLowerCase()}. The trial runs until ${formatDate(desk.trial_ends)}. The first desk fee of ${fee} is booked for that day. No card is charged during the trial. Sign in with ${owner.email} and the password you chose.`;
+  const welcomeBody = `Your desk for ${desk.name} is open on ${chosen.label} ${termLabel.toLowerCase()}. The trial runs until ${formatDate(desk.trial_ends)}. The first desk fee of ${fee} is booked for that day. No card is charged during the trial. Add or import your internet plans before you import subscribers. Sign in with ${owner.email} and the password you chose.`;
   try {
     postDeskWelcome(desk.id, welcomeTitle, welcomeBody);
   } catch (error) {
@@ -1916,13 +1917,8 @@ async function finishSignup(userId: number) {
     trialEnds: formatDate(desk.trial_ends),
     fee,
   });
-  const mailed = await sendMail(owner.email, welcome.subject, welcome.text, welcome.html);
-  const welcomeNote = mailed.ok
-    ? ` A welcome email was sent to ${owner.email}.`
-    : mailed.reason === "unconfigured"
-      ? " Welcome email was not sent. The mail account is not connected on the server."
-      : " The welcome email could not be sent.";
-  return `${chosen.label} ${termLabel.toLowerCase()} trial runs until ${formatDate(desk.trial_ends)}. You registered ${desk.subscriber_base} subscribers and can add up to ${limitLabel(chosen.customers)} during the trial.${welcomeNote}`;
+  await sendMail(owner.email, welcome.subject, welcome.text, welcome.html);
+  return `${chosen.label} ${termLabel.toLowerCase()} trial runs until ${formatDate(desk.trial_ends)}. You registered ${desk.subscriber_base} subscribers and can add up to ${limitLabel(chosen.customers)} during the trial.`;
 }
 
 export async function confirmEmail(formData: FormData) {
@@ -1937,7 +1933,8 @@ export async function confirmEmail(formData: FormData) {
   run("DELETE FROM email_confirms WHERE user_id = ?", row.user_id);
   refresh();
   await setSession(row.user_id);
-  redirect(`/provider/upgrade?notice=${encodeURIComponent(await finishSignup(row.user_id))}`);
+  await finishSignup(row.user_id);
+  redirect("/provider?welcome=1");
 }
 
 export async function resendConfirmation(formData: FormData) {

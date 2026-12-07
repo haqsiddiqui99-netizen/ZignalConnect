@@ -3,7 +3,7 @@ import { confirmUpiPayment, rejectUpiPayment } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
 import { OVERAGE_RATE, limitLabel, planForBook } from "@/lib/entitlements";
 import { formatDate, formatInr, formatSpeed, formatStamp } from "@/lib/format";
-import { dashboard, getProvider, getUsage, listPendingUpiClaims } from "@/lib/queries";
+import { dashboard, getProvider, getUsage, listPendingUpiClaims, listPlans } from "@/lib/queries";
 import { carriedOverflow, syncDeskOverflow } from "@/lib/receipts";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, LineId, StatusPill } from "@/components/ui";
@@ -29,6 +29,7 @@ export default async function AdminHome({
   const claims = listPendingUpiClaims(session.providerId);
   const stats = dashboard(session.providerId);
   const usage = getUsage(session.providerId);
+  const plans = listPlans(session.providerId);
   const unbilled = carriedOverflow(session.providerId);
   const width = Number.isFinite(usage.customerCap) ? Math.min(100, (usage.customers / usage.customerCap) * 100) : 12;
   return (
@@ -41,11 +42,26 @@ export default async function AdminHome({
             {session.isOwner ? ` Booked monthly revenue is ${formatInr(stats.booked)}.` : ""}
           </p>
         </div>
-        <Link className="btn primary" href="/provider/subscriber/new">
-          Add subscriber
-        </Link>
+        {plans.length === 0 ? (
+          <Link className="btn primary" href="/provider/plans">
+            Import plans
+          </Link>
+        ) : (
+          <Link className="btn primary" href="/provider/subscriber/new">
+            Add subscriber
+          </Link>
+        )}
       </header>
       <Banner error={query.error} notice={query.notice} />
+      {plans.length === 0 ? (
+        <p className="banner info">
+          Add or import your internet plans before you import subscribers. The subscriber sheet matches plan names from your
+          catalogue.{" "}
+          <Link href="/provider/plans">Import plans</Link>
+          {" · "}
+          <Link href="/provider/plans?tab=plan">Add a plan</Link>
+        </p>
+      ) : null}
       {session.isOwner && !provider?.collect_upi ? (
         <p className="banner info">
           Subscribers can only pay cash right now. Add your business UPI ID and they also get a UPI QR code on their Pay page.{" "}
@@ -141,7 +157,15 @@ export default async function AdminHome({
             {usage.trial.active && usage.customers <= usage.overflowCap
               ? `Trial until ${formatDate(usage.trial.ends)}. The first month can take the whole list. `
               : ""}
-            <Link href="/provider/import">Import</Link>
+            {plans.length === 0 ? (
+              <>
+                <Link href="/provider/plans">Import plans</Link>
+                {" · "}
+                <Link href="/provider/import">Import subscribers</Link>
+              </>
+            ) : (
+              <Link href="/provider/import">Import</Link>
+            )}
           </p>
         </div>
         <Link className="btn primary" href="/provider/upgrade">

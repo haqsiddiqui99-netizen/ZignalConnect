@@ -55,8 +55,11 @@ export default async function ImportPage({
         <article className="card">
           <h2>Upload</h2>
           {plans.length === 0 ? (
-            <p>
-              Add at least one plan before importing. <Link href="/provider/plans">Open plans</Link>
+            <p className="banner info" style={{ margin: 0 }}>
+              Import or add your internet plans before subscribers. The spreadsheet matches plan names from your catalogue.{" "}
+              <Link href="/provider/plans">Import plans</Link>
+              {" · "}
+              <Link href="/provider/plans?tab=plan">Add a plan</Link>
             </p>
           ) : (
             <form action={importCustomers} className="stack">

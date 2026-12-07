@@ -16,8 +16,7 @@ export default async function SignupPage() {
         <div className="brand-lockup">
           <BrandMark />
           <div>
-            <strong>ZIGNAL</strong>
-            <span className="signup-mark">Connect</span>
+            <strong>Zignal Connect</strong>
           </div>
         </div>
         <p className="fine">

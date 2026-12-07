@@ -250,6 +250,8 @@ export function deskWelcomeMail(input: {
     `Plan: ${input.plan}`,
     `The trial runs until ${input.trialEnds}. The first desk fee of ${input.fee} is booked for that day. No card is charged during the trial.`,
     "",
+    "Next step: add or import your internet plans before you import subscribers.",
+    "",
     "Sign in with:",
     `Email: ${input.email}`,
     "Password: the one you chose when you opened the desk.",
@@ -265,6 +267,7 @@ export function deskWelcomeMail(input: {
     <p style="margin:10px 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.6;">Trial until<br /><strong>${escapeHtml(input.trialEnds)}</strong></p>
     <p style="margin:10px 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.6;">First desk fee<br /><strong>${escapeHtml(input.fee)}</strong></p>
     <p style="margin:14px 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.5;color:#6f675e;">That fee is booked for the end of the trial. No card is charged during the trial.</p>
+    <p style="margin:14px 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.5;color:#6f675e;">Add or import your internet plans before you import subscribers.</p>
     <p style="margin:14px 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.6;">Email<br /><strong>${escapeHtml(input.email)}</strong></p>
     <p style="margin:10px 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.5;color:#6f675e;">Use the password you chose when you opened the desk.</p>
     <p style="margin:22px 0 0;">

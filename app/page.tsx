@@ -53,8 +53,7 @@ export default async function LoginPage({
           <div className="brand-lockup">
             <BrandMark />
             <div>
-              <strong>ZIGNAL</strong>
-              <span>Connect</span>
+              <strong>Zignal Connect</strong>
             </div>
           </div>
           <nav className="login-links" aria-label="Zignal Connect">

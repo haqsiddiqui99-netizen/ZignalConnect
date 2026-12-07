@@ -22,8 +22,7 @@ export function SiteShell({ current, children }: { current: string; children: Re
         <Link href="/" className="brand-lockup site-brand">
           <BrandMark />
           <div>
-            <strong>ZIGNAL</strong>
-            <span className="signup-mark">Connect</span>
+            <strong>Zignal Connect</strong>
           </div>
         </Link>
         <nav className="site-nav" aria-label="Zignal Connect">

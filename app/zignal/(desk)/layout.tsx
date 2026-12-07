@@ -12,8 +12,8 @@ export default async function OperatorLayout({ children }: { children: React.Rea
         <div className="brand-lockup">
           <BrandMark />
           <div>
-            <strong>ZIGNAL</strong>
-            <span>Connect · owner</span>
+            <strong>Zignal Connect</strong>
+            <span>Owner</span>
           </div>
         </div>
         <OperatorNav />
