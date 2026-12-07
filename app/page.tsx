@@ -7,6 +7,7 @@ import { formatInr } from "@/lib/format";
 import { pendingLogin } from "@/lib/login-code";
 import { BrandMark } from "@/components/brand-mark";
 import { DemoVideo } from "@/components/demo-video";
+import { LoginPassword } from "@/components/login-password";
 import { SITE_LINKS } from "@/components/site-shell";
 import { Banner } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
@@ -155,7 +156,7 @@ export default async function LoginPage({
                   Password
                   <Link href="/forgot">Forgot password</Link>
                 </span>
-                <input name="password" type="password" autoComplete="current-password" aria-label="Password" required />
+                <LoginPassword />
               </label>
               <SubmitButton pendingLabel="Signing in…">Sign in</SubmitButton>
             </form>
