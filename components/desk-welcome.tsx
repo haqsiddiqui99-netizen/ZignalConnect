@@ -1,111 +1,246 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { BrandMark } from "@/components/brand-mark";
+
+type WelcomeStats = {
+  subscribers: number;
+  active: number;
+  suspended: number;
+  disconnected: number;
+  due: number;
+  overdue: number;
+  booked: string;
+  collected: string;
+  upiWaiting: number;
+  complaints: number;
+  plans: number;
+  capacity: string;
+};
 
 type DeskWelcomeProps = {
-  providerId: number;
-  ownerName: string;
+  name: string;
+  isOwner: boolean;
   ispName: string;
   email: string;
   plan: string;
-  trialEnds: string;
   fee: string;
-  planCount: number;
-  trialDays: number;
+  trialActive: boolean;
+  trialDaysLeft: number;
+  trialEnds: string;
+  stats: WelcomeStats;
 };
 
-function storageKey(providerId: number) {
-  return `zignal:desk-welcome:${providerId}`;
+const ICONS = {
+  people: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 19c0-3 2.7-5 6-5s6 2 6 5M16 5.5a3 3 0 0 1 0 5.5M18 14c2 .6 3 2.3 3 5",
+  live: "M5 12.5a10 10 0 0 1 14 0M8 15.5a5.5 5.5 0 0 1 8 0M12 19h.01",
+  clock: "M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
+  alert: "M12 8v5M12 16.5h.01M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0z",
+  rupee: "M7 5h10M7 9h10M7 5c5 0 6 8 0 8l7 6",
+  wallet: "M4 7h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a1 1 0 0 1-1-1V7zM4 7l11-3v3M16 13h.01",
+  upi: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18h2v2",
+  chat: "M4 5h16v11H8l-4 4V5z",
+};
+
+function Icon({ path }: { path: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={path} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function greeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
 }
 
 export function DeskWelcome({
-  providerId,
-  ownerName,
+  name,
+  isOwner,
   ispName,
   email,
   plan,
-  trialEnds,
   fee,
-  planCount,
-  trialDays,
+  trialActive,
+  trialDaysLeft,
+  trialEnds,
+  stats,
 }: DeskWelcomeProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [hello, setHello] = useState("Welcome back");
+  const firstName = name.trim().split(/\s+/)[0] || name;
+  const fresh = stats.subscribers === 0;
 
   useEffect(() => {
+    setHello(greeting());
     const node = dialog.current;
-    if (!node) return;
+    if (node && !node.open) node.showModal();
     const params = new URLSearchParams(window.location.search);
-    const force = params.get("welcome") === "1";
-    const seen = window.localStorage.getItem(storageKey(providerId));
-    if (!force && (seen || planCount > 0)) return;
-    if (!node.open) node.showModal();
-    if (force) {
+    if (params.has("welcome")) {
       params.delete("welcome");
       const next = `${window.location.pathname}${params.toString() ? `?${params}` : ""}${window.location.hash}`;
       window.history.replaceState({}, "", next);
     }
-  }, [planCount, providerId]);
+  }, []);
 
-  function dismiss() {
-    window.localStorage.setItem(storageKey(providerId), "1");
+  function close() {
     dialog.current?.close();
   }
+
+  const tiles: { icon: string; label: string; value: string | number; tone?: "good" | "warn" | "bad"; href: string; hint?: string }[] = [
+    { icon: ICONS.people, label: "Subscribers", value: stats.subscribers, href: "/provider/subscriber", hint: stats.capacity },
+    {
+      icon: ICONS.live,
+      label: "Active lines",
+      value: stats.active,
+      tone: "good",
+      href: "/provider/subscriber?status=active",
+      hint: stats.suspended || stats.disconnected ? `${stats.suspended} suspended · ${stats.disconnected} off` : undefined,
+    },
+    { icon: ICONS.clock, label: "Due in 7 days", value: stats.due, tone: stats.due ? "warn" : undefined, href: "/provider/subscriber?billing=due" },
+    { icon: ICONS.alert, label: "Overdue", value: stats.overdue, tone: stats.overdue ? "bad" : undefined, href: "/provider/subscriber?billing=overdue" },
+    ...(isOwner
+      ? [
+          { icon: ICONS.rupee, label: "Booked monthly", value: stats.booked, href: "/provider/revenue" },
+          { icon: ICONS.wallet, label: "Collected this month", value: stats.collected, tone: "good" as const, href: "/provider/revenue" },
+        ]
+      : []),
+    { icon: ICONS.upi, label: "UPI to confirm", value: stats.upiWaiting, tone: stats.upiWaiting ? "warn" : undefined, href: "/provider" },
+    { icon: ICONS.chat, label: "Open complaints", value: stats.complaints, tone: stats.complaints ? "warn" : undefined, href: "/provider/complaints" },
+  ];
+
+  const attention = [
+    stats.overdue ? `${stats.overdue} overdue ${stats.overdue === 1 ? "bill" : "bills"}` : "",
+    stats.upiWaiting ? `${stats.upiWaiting} UPI ${stats.upiWaiting === 1 ? "payment" : "payments"} to confirm` : "",
+    stats.complaints ? `${stats.complaints} open ${stats.complaints === 1 ? "complaint" : "complaints"}` : "",
+  ].filter(Boolean);
 
   return (
     <dialog
       ref={dialog}
       className="welcome-dialog"
-      onClose={() => window.localStorage.setItem(storageKey(providerId), "1")}
+      aria-labelledby="desk-welcome-title"
       onClick={(event) => {
-        if (event.target === dialog.current) dismiss();
+        if (event.target === dialog.current) close();
       }}
     >
-      <div className="welcome-sheet">
-        <header className="welcome-head">
-          <p className="eyebrow">Your desk is open</p>
-          <h2>Welcome to Zignal Connect, {ownerName}</h2>
-        </header>
-        <p>
-          Your desk for <strong>{ispName}</strong> is open. The first {trialDays} days are a free trial — no card is charged
-          during the trial.
+      <header className="welcome-hero">
+        <button type="button" className="welcome-close" aria-label="Close" onClick={close}>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+        </button>
+        <div className="welcome-brand">
+          <BrandMark />
+          <span>Zignal Connect</span>
+        </div>
+        <p className="welcome-kicker">{fresh ? "Your desk is open" : "Today on your desk"}</p>
+        <h2 id="desk-welcome-title">
+          {fresh ? "Welcome to Zignal Connect" : hello}, {firstName}
+        </h2>
+        <p className="welcome-lede">
+          <strong>{ispName}</strong> · {plan}
         </p>
-        <dl className="welcome-facts">
-          <div>
-            <dt>Plan</dt>
-            <dd>{plan}</dd>
-          </div>
-          <div>
-            <dt>Trial until</dt>
-            <dd>{trialEnds}</dd>
-          </div>
-          <div>
-            <dt>First desk fee</dt>
-            <dd>{fee}</dd>
-          </div>
-          <div>
-            <dt>Sign-in email</dt>
-            <dd>{email}</dd>
-          </div>
-        </dl>
-        <p className="fine">
-          That fee is booked for the end of the trial. Use the password you chose when you opened the desk. The same details
-          were sent by email.
-        </p>
-        <p className="welcome-step">
-          Next: add or import your internet plans before you import subscribers. Plans are what the subscriber sheet matches
-          against.
-        </p>
+        <div className="welcome-badges">
+          {trialActive ? (
+            <div className="welcome-badge">
+              <b>
+                {trialDaysLeft} {trialDaysLeft === 1 ? "day" : "days"} free
+              </b>
+              <span>Trial until {trialEnds}. No card is charged.</span>
+            </div>
+          ) : null}
+          {attention.length > 0 ? (
+            <div className="welcome-badge alert">
+              <b>Needs attention</b>
+              <span>{attention.join(" · ")}</span>
+            </div>
+          ) : !fresh ? (
+            <div className="welcome-badge calm">
+              <b>All clear</b>
+              <span>Nothing overdue or waiting on you.</span>
+            </div>
+          ) : null}
+        </div>
+      </header>
+
+      <div className="welcome-body">
+        <section aria-label="Subscriber summary">
+          <h3 className="welcome-section">Subscriber summary</h3>
+          <ul className="welcome-stats">
+            {tiles.map((tile) => (
+              <li key={tile.label}>
+                <Link href={tile.href} className={tile.tone ? `welcome-stat ${tile.tone}` : "welcome-stat"} onClick={close}>
+                  <span className="welcome-icon">
+                    <Icon path={tile.icon} />
+                  </span>
+                  <span className="welcome-label">{tile.label}</span>
+                  <strong>{tile.value}</strong>
+                  {tile.hint ? <span className="welcome-note">{tile.hint}</span> : null}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {stats.plans === 0 || fresh ? (
+          <section className="welcome-steps" aria-label="Getting started">
+            <h3>Get started in three steps</h3>
+            <ol>
+              <li className={stats.plans === 0 ? "current" : "done"}>
+                <b>Import your internet plans</b>
+                <span>The subscriber sheet matches plan names from your catalogue, so plans come first.</span>
+              </li>
+              <li className={stats.plans > 0 ? "current" : undefined}>
+                <b>Import your subscribers</b>
+                <span>Upload the template, and renewals and reminders start on their own.</span>
+              </li>
+              <li>
+                <b>Add your UPI ID</b>
+                <span>Subscribers get a QR code on their Pay page.</span>
+              </li>
+            </ol>
+          </section>
+        ) : null}
+
+        {isOwner ? (
+          <dl className="welcome-account">
+            <div>
+              <dt>Desk plan</dt>
+              <dd>{plan}</dd>
+            </div>
+            <div>
+              <dt>{trialActive ? "Fee after trial" : "Desk fee"}</dt>
+              <dd>{fee}</dd>
+            </div>
+            <div>
+              <dt>Signed in as</dt>
+              <dd>{email}</dd>
+            </div>
+          </dl>
+        ) : null}
+
         <div className="welcome-actions">
-          <Link className="btn primary" href="/provider/plans" onClick={dismiss}>
-            Import plans
-          </Link>
-          <Link className="btn" href="/provider/plans?tab=plan" onClick={dismiss}>
-            Add a plan
-          </Link>
-          <button type="button" className="btn" onClick={dismiss}>
-            Continue to desk
+          <button type="button" className="btn" onClick={close}>
+            Go to desk
           </button>
+          {stats.plans === 0 ? (
+            <Link className="btn primary" href="/provider/plans" onClick={close}>
+              Import plans
+            </Link>
+          ) : fresh ? (
+            <Link className="btn primary" href="/provider/import" onClick={close}>
+              Import subscribers
+            </Link>
+          ) : (
+            <Link className="btn primary" href="/provider/subscriber" onClick={close}>
+              View subscribers
+            </Link>
+          )}
         </div>
       </div>
     </dialog>

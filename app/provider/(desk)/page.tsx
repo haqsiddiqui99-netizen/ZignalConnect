@@ -1,10 +1,21 @@
 import Link from "next/link";
 import { confirmUpiPayment, rejectUpiPayment } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
-import { OVERAGE_RATE, limitLabel, planForBook } from "@/lib/entitlements";
+import { BILL_TERMS, OVERAGE_RATE, isBillTerm, limitLabel, planForBook, termQuote, type BillTerm } from "@/lib/entitlements";
 import { formatDate, formatInr, formatSpeed, formatStamp } from "@/lib/format";
-import { dashboard, getProvider, getUsage, listPendingUpiClaims, listPlans } from "@/lib/queries";
+import {
+  dashboard,
+  getPlatformProfile,
+  getProvider,
+  getUsage,
+  listComplaints,
+  listPendingUpiClaims,
+  listPlans,
+  subscriberStatusCounts,
+} from "@/lib/queries";
 import { carriedOverflow, syncDeskOverflow } from "@/lib/receipts";
+import { gstAdded } from "@/lib/tax";
+import { DeskWelcome } from "@/components/desk-welcome";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, LineId, StatusPill } from "@/components/ui";
 
@@ -20,7 +31,7 @@ function greeting() {
 export default async function AdminHome({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; notice?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; welcome?: string }>;
 }) {
   const session = await requireRole("admin");
   const query = await searchParams;
@@ -32,8 +43,55 @@ export default async function AdminHome({
   const plans = listPlans(session.providerId);
   const unbilled = carriedOverflow(session.providerId);
   const width = Number.isFinite(usage.customerCap) ? Math.min(100, (usage.customers / usage.customerCap) * 100) : 12;
+  const welcome = query.welcome === "1" ? welcomeData() : null;
+
+  function welcomeData() {
+    const term: BillTerm = provider && isBillTerm(provider.billing_term) ? provider.billing_term : "monthly";
+    const termLabel = BILL_TERMS.find((item) => item.id === term)?.label ?? "Monthly";
+    const planFee = termQuote(usage.catalog.price, term).due;
+    const added = getPlatformProfile().gstin ? gstAdded(planFee) : null;
+    const counts = subscriberStatusCounts(session.providerId);
+    const openComplaints = listComplaints({ providerId: session.providerId }).filter(
+      (item) => item.status === "open" || item.status === "in_progress",
+    ).length;
+    return {
+      plan: `${usage.catalog.label} · ${termLabel}`,
+      fee: added ? `${formatInr(planFee)} + GST ${formatInr(added.tax)}` : formatInr(planFee),
+      trial: usage.trial,
+      trialEnds: usage.trial.ends ? formatDate(usage.trial.ends) : "",
+      stats: {
+        subscribers: stats.subscribers,
+        active: counts.active,
+        suspended: counts.suspended,
+        disconnected: counts.disconnected + counts.collection + counts.write_off,
+        due: stats.due,
+        overdue: stats.overdue,
+        booked: formatInr(stats.booked),
+        collected: formatInr(stats.collected),
+        upiWaiting: claims.length,
+        complaints: openComplaints,
+        plans: plans.length,
+        capacity: `${usage.customers} of ${limitLabel(usage.customerCap)}`,
+      },
+    };
+  }
+
   return (
     <>
+      {welcome ? (
+        <DeskWelcome
+          name={session.name}
+          isOwner={session.isOwner}
+          ispName={session.brandName}
+          email={session.email}
+          plan={welcome.plan}
+          fee={welcome.fee}
+          trialActive={welcome.trial.active}
+          trialDaysLeft={welcome.trial.daysLeft}
+          trialEnds={welcome.trialEnds}
+          stats={welcome.stats}
+        />
+      ) : null}
       <header className="page-head">
         <div>
           <h1>{greeting()}</h1>

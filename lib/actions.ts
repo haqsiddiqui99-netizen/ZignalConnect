@@ -138,7 +138,7 @@ export async function login(formData: FormData) {
   if (user.kind !== "desk" || user.role !== "admin" || !LOGIN_CODE_ENABLED) {
     await setSession(user.id, user.kind);
     if (user.kind === "operator") redirect("/zignal");
-    redirect(user.role === "admin" ? "/provider" : "/subscriber");
+    redirect(user.role === "admin" ? "/provider?welcome=1" : "/subscriber");
   }
   const desk = one<{ otp_via: string; support_phone: string; mobile: string }>(
     `SELECT p.otp_via, p.support_phone, u.mobile
@@ -193,7 +193,7 @@ export async function confirmLogin(formData: FormData) {
   await setSession(result.userId, result.kind);
   if (result.kind === "operator") redirect("/zignal");
   const person = one<{ role: string }>("SELECT role FROM users WHERE id = ?", result.userId);
-  redirect(person?.role === "admin" ? "/provider" : "/subscriber");
+  redirect(person?.role === "admin" ? "/provider?welcome=1" : "/subscriber");
 }
 
 export async function resendLoginCode() {

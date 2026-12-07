@@ -1,15 +1,13 @@
 import { logout } from "@/lib/actions";
 import { clearSession, requireRole } from "@/lib/auth";
 import { settleDesk } from "@/lib/desk-close";
-import { BILL_TERMS, CATALOG, isBillTerm, termQuote, type BillTerm } from "@/lib/entitlements";
-import { formatDate, formatInr } from "@/lib/format";
+import { CATALOG } from "@/lib/entitlements";
+import { formatDate } from "@/lib/format";
 import { redirect } from "next/navigation";
-import { getPlatformProfile, getProvider, listChargeCatalogue, listDiscountCatalogue, listPlans } from "@/lib/queries";
-import { gstAdded } from "@/lib/tax";
+import { listChargeCatalogue, listDiscountCatalogue, listPlans } from "@/lib/queries";
 import { AdminNav } from "@/components/admin-nav";
 import { BrandMark } from "@/components/brand-mark";
 import { DeskChat } from "@/components/desk-chat";
-import { DeskWelcome } from "@/components/desk-welcome";
 import { SubmitButton } from "@/components/submit-button";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -19,16 +17,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     await clearSession();
     redirect(`/?error=${encodeURIComponent(`This desk closed on ${formatDate(quit.closedAt)}. Sign-in has stopped.`)}`);
   }
-  const provider = getProvider(session.providerId);
   const plans = listPlans(session.providerId);
   const charges = listChargeCatalogue(session.providerId);
   const discounts = listDiscountCatalogue(session.providerId);
   const chosen = CATALOG[session.productPlan];
-  const term: BillTerm = provider && isBillTerm(provider.billing_term) ? provider.billing_term : "monthly";
-  const termLabel = BILL_TERMS.find((item) => item.id === term)?.label ?? "Monthly";
-  const planFee = termQuote(chosen.price, term).due;
-  const added = getPlatformProfile().gstin ? gstAdded(planFee) : null;
-  const fee = added ? `${formatInr(planFee)} + GST ${formatInr(added.tax)}` : formatInr(planFee);
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -61,19 +53,6 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         ) : null}
         {children}
       </div>
-      {session.isOwner ? (
-        <DeskWelcome
-          providerId={session.providerId}
-          ownerName={session.name}
-          ispName={session.brandName}
-          email={session.email}
-          plan={`${chosen.label} · ${termLabel}`}
-          trialEnds={provider?.trial_ends ? formatDate(provider.trial_ends) : "—"}
-          fee={fee}
-          planCount={plans.length}
-          trialDays={chosen.trialDays}
-        />
-      ) : null}
       <DeskChat
         plans={plans.length}
         planNames={plans.map((plan) => plan.name).join(", ")}
