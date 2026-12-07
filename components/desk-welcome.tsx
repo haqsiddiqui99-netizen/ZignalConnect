@@ -74,6 +74,7 @@ export function DeskWelcome({
   const [hello, setHello] = useState("Welcome back");
   const firstName = name.trim().split(/\s+/)[0] || name;
   const fresh = stats.subscribers === 0;
+  const needsPlans = stats.plans === 0;
 
   useEffect(() => {
     setHello(greeting());
@@ -143,7 +144,15 @@ export function DeskWelcome({
           {fresh ? "Welcome to Zignal Connect" : hello}, {firstName}
         </h2>
         <p className="welcome-lede">
-          <strong>{ispName}</strong> · {plan}
+          {fresh ? (
+            <>
+              <strong>{ispName}</strong> is ready. Import your plans first, then bring in subscribers.
+            </>
+          ) : (
+            <>
+              <strong>{ispName}</strong> · {plan}
+            </>
+          )}
         </p>
         <div className="welcome-badges">
           {trialActive ? (
@@ -154,12 +163,13 @@ export function DeskWelcome({
               <span>Trial until {trialEnds}. No card is charged.</span>
             </div>
           ) : null}
-          {attention.length > 0 ? (
+          {!fresh && attention.length > 0 ? (
             <div className="welcome-badge alert">
               <b>Needs attention</b>
               <span>{attention.join(" · ")}</span>
             </div>
-          ) : !fresh ? (
+          ) : null}
+          {!fresh && attention.length === 0 ? (
             <div className="welcome-badge calm">
               <b>All clear</b>
               <span>Nothing overdue or waiting on you.</span>
@@ -169,43 +179,39 @@ export function DeskWelcome({
       </header>
 
       <div className="welcome-body">
-        <section aria-label="Subscriber summary">
-          <h3 className="welcome-section">Subscriber summary</h3>
-          <ul className="welcome-stats">
-            {tiles.map((tile) => (
-              <li key={tile.label}>
-                <Link href={tile.href} className={tile.tone ? `welcome-stat ${tile.tone}` : "welcome-stat"} onClick={close}>
-                  <span className="welcome-icon">
-                    <Icon path={tile.icon} />
-                  </span>
-                  <span className="welcome-label">{tile.label}</span>
-                  <strong>{tile.value}</strong>
-                  {tile.hint ? <span className="welcome-note">{tile.hint}</span> : null}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        {stats.plans === 0 || fresh ? (
+        {fresh ? (
           <section className="welcome-steps" aria-label="Getting started">
-            <h3>Get started in three steps</h3>
+            <h3>Get started in two steps</h3>
             <ol>
-              <li className={stats.plans === 0 ? "current" : "done"}>
+              <li className={needsPlans ? "current" : "done"}>
                 <b>Import your internet plans</b>
                 <span>The subscriber sheet matches plan names from your catalogue, so plans come first.</span>
               </li>
-              <li className={stats.plans > 0 ? "current" : undefined}>
+              <li className={needsPlans ? undefined : "current"}>
                 <b>Import your subscribers</b>
-                <span>Upload the template, and renewals and reminders start on their own.</span>
-              </li>
-              <li>
-                <b>Add your UPI ID</b>
-                <span>Subscribers get a QR code on their Pay page.</span>
+                <span>Upload the template once plans are in, and renewals and reminders start on their own.</span>
               </li>
             </ol>
           </section>
-        ) : null}
+        ) : (
+          <section aria-label="Subscriber summary">
+            <h3 className="welcome-section">Subscriber summary</h3>
+            <ul className="welcome-stats">
+              {tiles.map((tile) => (
+                <li key={tile.label}>
+                  <Link href={tile.href} className={tile.tone ? `welcome-stat ${tile.tone}` : "welcome-stat"} onClick={close}>
+                    <span className="welcome-icon">
+                      <Icon path={tile.icon} />
+                    </span>
+                    <span className="welcome-label">{tile.label}</span>
+                    <strong>{tile.value}</strong>
+                    {tile.hint ? <span className="welcome-note">{tile.hint}</span> : null}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {isOwner ? (
           <dl className="welcome-account">
@@ -225,17 +231,17 @@ export function DeskWelcome({
         ) : null}
 
         <div className="welcome-actions">
-          <button type="button" className="btn" onClick={close}>
-            Go to desk
-          </button>
-          {stats.plans === 0 ? (
-            <Link className="btn primary" href="/provider/plans" onClick={close}>
-              Import plans
-            </Link>
-          ) : fresh ? (
-            <Link className="btn primary" href="/provider/import" onClick={close}>
-              Import subscribers
-            </Link>
+          {fresh ? (
+            <>
+              {needsPlans ? (
+                <Link className="btn primary" href="/provider/plans" onClick={close}>
+                  Import plans
+                </Link>
+              ) : null}
+              <Link className={needsPlans ? "btn" : "btn primary"} href="/provider/import" onClick={close}>
+                Import subscribers
+              </Link>
+            </>
           ) : (
             <Link className="btn primary" href="/provider/subscriber" onClick={close}>
               View subscribers
