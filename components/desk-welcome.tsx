@@ -92,6 +92,18 @@ export function DeskWelcome({
     dialog.current?.close();
   }
 
+  function onBackdropClick(event: React.MouseEvent<HTMLDialogElement>) {
+    const node = dialog.current;
+    if (!node) return;
+    const box = node.getBoundingClientRect();
+    const outside =
+      event.clientX < box.left ||
+      event.clientX > box.right ||
+      event.clientY < box.top ||
+      event.clientY > box.bottom;
+    if (outside || event.target === node) close();
+  }
+
   const tiles: { icon: string; label: string; value: string | number; tone?: "good" | "warn" | "bad"; href: string; hint?: string }[] = [
     { icon: ICONS.people, label: "Subscribers", value: stats.subscribers, href: "/provider/subscriber", hint: stats.capacity },
     {
@@ -125,12 +137,17 @@ export function DeskWelcome({
       ref={dialog}
       className="welcome-dialog"
       aria-labelledby="desk-welcome-title"
-      onClick={(event) => {
-        if (event.target === dialog.current) close();
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
       }}
+      onClick={onBackdropClick}
     >
       <header className="welcome-hero">
-        <button type="button" className="welcome-close" aria-label="Close" onClick={close}>
+        <button type="button" className="welcome-close" aria-label="Close" onClick={(event) => {
+          event.stopPropagation();
+          close();
+        }}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           </svg>
