@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { authenticate, clearSession, getSession, requireOperator, requireRole, setSession } from "@/lib/auth";
+import { authenticate, clearSession, getSession, offerUnsubscribeToken, requireOperator, requireRole, setSession } from "@/lib/auth";
 import { LOGIN_CODE_ENABLED, beginLoginCode, checkLoginCode, dropLoginCode, replaceLoginCode } from "@/lib/login-code";
 import { normalizeDate, parsePlanCsv, wholeUnits } from "@/lib/csv";
 import crypto from "crypto";
@@ -34,7 +34,7 @@ import {
   nowStamp,
   todayISO,
 } from "@/lib/format";
-import { confirmEmailMail, deskWelcomeMail, isPasswordVia, loginCodeMail, mailConfigured, passwordResetMail, renewalMail, sendMail, siteOrigin, welcomeMail } from "@/lib/mail";
+import { confirmEmailMail, deskWelcomeMail, isPasswordVia, loginCodeMail, mailConfigured, offerMail, passwordResetMail, renewalMail, sendMail, sendMailBatch, siteOrigin, welcomeMail } from "@/lib/mail";
 import { sendWhatsAppCode } from "@/lib/whatsapp";
 import { deskClosedMessage, latestQuitDate, settleDesk } from "@/lib/desk-close";
 import { hashPassword, newSubscriberPassword, verifyPassword } from "@/lib/password";
@@ -63,7 +63,7 @@ import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { blankChargeAmount, invoiceFor, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { paymentSource, readPaymentWorkbook } from "@/lib/payment-book";
-import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listCustomerCharges, listOpenDesks, listCustomerDiscounts, listCustomerExtraPlans, SUPPORT_PRIORITIES, SUPPORT_TOPICS } from "@/lib/queries";
+import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listCustomerCharges, listOpenDesks, listCustomerDiscounts, listCustomerExtraPlans, offerAudience, offersSentToday, readAudience, SUPPORT_PRIORITIES, SUPPORT_TOPICS } from "@/lib/queries";
 import { SUPPORT_STATUSES, supportIsFinished } from "@/lib/support";
 
 // Wrong-password limits. A locked email or address waits out the window; a right password clears the email's count.
@@ -3958,4 +3958,168 @@ export async function changeOperatorPassword(formData: FormData) {
   run("UPDATE platform_admins SET password_hash = ? WHERE id = ?", hashPassword(nextPassword), session.uid);
   refresh();
   go("/zignal/settings", { notice: "Password updated." });
+}
+
+const OFFERS_PER_DAY = 3;
+
+export async function sendOffer(formData: FormData) {
+  const session = await requireRole("admin");
+  const back = "/provider/offers";
+  if (!allows(session.productPlan, "offers")) go(back, { error: "Offers are not on this desk plan." });
+  const title = readText(formData, "title");
+  const body = String(formData.get("body") ?? "").replace(/\r\n/g, "\n").trim();
+  const validUntil = readText(formData, "valid_until");
+  const planId = Number(formData.get("plan_id") || 0);
+  const discountId = Number(formData.get("discount_id") || 0);
+  const byEmail = formData.get("by_email") === "1";
+  if (title.length < 3 || title.length > 80) go(back, { error: "Give the offer a title of 3 to 80 characters." });
+  if (body.length < 10 || body.length > 600) go(back, { error: "Write the offer message in 10 to 600 characters." });
+  if (validUntil && (!isDate(validUntil) || validUntil < todayISO())) go(back, { error: "Choose a valid-until date from today on, or leave it blank." });
+
+  const plan = planId
+    ? one<{ id: number; name: string; speed_mbps: number; price: number }>(
+        "SELECT id, name, speed_mbps, price FROM plans WHERE id = ? AND provider_id = ?",
+        planId,
+        session.providerId,
+      )
+    : undefined;
+  if (planId && !plan) go(back, { error: "That plan is not in your catalogue." });
+  const discount = discountId
+    ? one<{ id: number; name: string; mode: string; value: number }>(
+        "SELECT id, name, mode, value FROM discount_catalogue WHERE id = ? AND provider_id = ?",
+        discountId,
+        session.providerId,
+      )
+    : undefined;
+  if (discountId && !discount) go(back, { error: "That discount is not in your catalogue." });
+
+  if (offersSentToday(session.providerId) >= OFFERS_PER_DAY) {
+    go(back, { error: `Up to ${OFFERS_PER_DAY} offers can go out in a day, so subscribers are not flooded. Try again tomorrow.` });
+  }
+  if (byEmail && !mailConfigured()) go(back, { error: "Email is not connected yet. Untick email to post the offer on the portal only." });
+
+  const audience = readAudience((key) => formData.getAll(key).map(String));
+  const matched = offerAudience(session.providerId, audience);
+  const targets = matched.filter((person) => !person.offers_opt_out);
+  if (targets.length === 0) {
+    go(back, {
+      error: matched.length > 0 ? "Everyone in that audience has turned offers off." : "No subscriber matches that audience. Widen the filters.",
+    });
+  }
+
+  const planLine = plan ? `${plan.name}: ${plan.speed_mbps} Mbps at ${formatInr(plan.price)} a month` : "";
+  const discountLine = discount ? `${discount.name}: ${discount.mode === "percent" ? `${discount.value}%` : formatInr(discount.value)} off` : "";
+  const offerLine = [planLine, discountLine].filter(Boolean).join(" · ");
+
+  const created = run(
+    `INSERT INTO offers (provider_id, title, body, plan_id, discount_id, valid_until, audience, channels, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    session.providerId,
+    title,
+    body,
+    plan?.id ?? 0,
+    discount?.id ?? 0,
+    validUntil,
+    JSON.stringify(audience),
+    byEmail ? "portal,email" : "portal",
+    session.name,
+    nowStamp(),
+  );
+  const offerId = Number(created.lastInsertRowid);
+  const db = getDb();
+  const insert = db.prepare("INSERT OR IGNORE INTO offer_recipients (offer_id, customer_id, email_status) VALUES (?, ?, ?)");
+  db.exec("BEGIN");
+  try {
+    for (const person of targets) insert.run(offerId, person.id, byEmail ? "pending" : "skipped");
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+
+  let sent = 0;
+  let failed = 0;
+  if (byEmail) {
+    const origin = siteOrigin();
+    const validText = validUntil ? formatDate(validUntil) : "";
+    const jobs = targets.map((person) => {
+      const mail = offerMail({
+        ispName: session.brandName,
+        name: person.name,
+        title,
+        body,
+        planLine: offerLine,
+        validUntil: validText,
+        unsubscribeLink: `${origin}/offers/unsubscribe?t=${encodeURIComponent(offerUnsubscribeToken(person.id))}`,
+      });
+      return { to: person.email, subject: mail.subject, text: mail.text, html: mail.html };
+    });
+    const results = await sendMailBatch(jobs);
+    const mark = db.prepare("UPDATE offer_recipients SET email_status = ? WHERE offer_id = ? AND customer_id = ?");
+    db.exec("BEGIN");
+    try {
+      results.forEach((result, index) => {
+        if (result.ok) sent += 1;
+        else failed += 1;
+        mark.run(result.ok ? "sent" : "failed", offerId, targets[index].id);
+      });
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  run("UPDATE offers SET sent = ?, failed = ? WHERE id = ?", sent, failed, offerId);
+  revalidatePath("/provider/offers");
+  revalidatePath("/subscriber");
+
+  const skipped = matched.length - targets.length;
+  const reach = `${targets.length} subscriber${targets.length === 1 ? "" : "s"}`;
+  const parts = [byEmail ? `Offer posted on the portal for ${reach} and emailed to ${sent}.` : `Offer posted on the portal for ${reach}.`];
+  if (failed) parts.push(`${failed} email${failed === 1 ? "" : "s"} could not be sent.`);
+  if (skipped) parts.push(`${skipped} turned offers off and ${skipped === 1 ? "was" : "were"} skipped.`);
+  go(`/provider/offers/${offerId}`, { notice: parts.join(" ") });
+}
+
+export async function markOfferInterest(formData: FormData) {
+  const session = await requireRole("customer");
+  const current = getSubscriberByUserId(session.uid);
+  if (!current) go("/subscriber", { error: "No service line is linked to this login." });
+  const offerId = Number(formData.get("offer_id"));
+  const done = run(
+    "UPDATE offer_recipients SET interested_at = ? WHERE offer_id = ? AND customer_id = ? AND interested_at = ''",
+    nowStamp(),
+    offerId,
+    current.id,
+  );
+  revalidatePath("/subscriber");
+  revalidatePath("/provider/offers");
+  if (done.changes === 0) go("/subscriber", { notice: "Your interest is already with your provider." });
+  go("/subscriber", { notice: `Thanks. ${session.brandName} will get in touch about this offer.` });
+}
+
+export async function dismissOffer(formData: FormData) {
+  const session = await requireRole("customer");
+  const current = getSubscriberByUserId(session.uid);
+  if (!current) go("/subscriber", { error: "No service line is linked to this login." });
+  run(
+    "UPDATE offer_recipients SET dismissed_at = ? WHERE offer_id = ? AND customer_id = ?",
+    nowStamp(),
+    Number(formData.get("offer_id")),
+    current.id,
+  );
+  revalidatePath("/subscriber");
+  go("/subscriber");
+}
+
+export async function setOfferOptOut(formData: FormData) {
+  const session = await requireRole("customer");
+  const current = getSubscriberByUserId(session.uid);
+  if (!current) go("/subscriber", { error: "No service line is linked to this login." });
+  const off = formData.get("off") === "1";
+  run("UPDATE customers SET offers_opt_out = ? WHERE id = ?", off ? 1 : 0, current.id);
+  revalidatePath("/subscriber");
+  go("/subscriber", {
+    notice: off ? "Offers are turned off. Bills and payment reminders still arrive." : "Offers are turned back on.",
+  });
 }

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { changePassword } from "@/lib/actions";
+import { changePassword, dismissOffer, markOfferInterest, setOfferOptOut } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, StatusPill } from "@/components/ui";
@@ -18,7 +18,15 @@ import {
 } from "@/lib/format";
 import { allows } from "@/lib/entitlements";
 import { settleExpiredPromises } from "@/lib/promise-pay";
-import { getSubscriberByUserId, listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans, listPayments, listReminders } from "@/lib/queries";
+import {
+  getSubscriberByUserId,
+  listCustomerCharges,
+  listCustomerDiscounts,
+  listCustomerExtraPlans,
+  listCustomerOffers,
+  listPayments,
+  listReminders,
+} from "@/lib/queries";
 
 export const metadata = { title: "My connection" };
 
@@ -85,6 +93,7 @@ export default async function PortalHome({
   if (!person) notFound();
   const payments = listPayments({ customerId: person.id }).slice(0, 3);
   const reminders = listReminders(person.id);
+  const offers = listCustomerOffers(person.id);
   const dueAmount = invoiceFor(person, listCustomerCharges(person.id), {
     discounts: listCustomerDiscounts(person.id),
     extraPlans: listCustomerExtraPlans(person.id),
@@ -124,6 +133,44 @@ export default async function PortalHome({
           </div>
         </div>
       </section>
+      {offers.length > 0 ? (
+        <article className="card">
+          <h2>Offers for you</h2>
+          <div className="stack">
+            {offers.map((offer) => (
+              <div className="offer-card" key={offer.id}>
+                <h3>{offer.title}</h3>
+                <p>{offer.body}</p>
+                {offer.plan_name || offer.discount_name ? (
+                  <p className="fine">{[offer.plan_name && `Plan: ${offer.plan_name}`, offer.discount_name && `Discount: ${offer.discount_name}`].filter(Boolean).join(" · ")}</p>
+                ) : null}
+                <p className="fine">
+                  {formatStamp(offer.created_at)}
+                  {offer.valid_until ? ` · valid until ${formatDate(offer.valid_until)}` : ""}
+                </p>
+                <div className="demo-row">
+                  {offer.interested_at ? (
+                    <span className="pill ok">{session.brandName} will contact you</span>
+                  ) : (
+                    <form action={markOfferInterest}>
+                      <input type="hidden" name="offer_id" value={offer.id} />
+                      <SubmitButton className="btn primary small" pendingLabel="Sending…">
+                        I&apos;m interested
+                      </SubmitButton>
+                    </form>
+                  )}
+                  <form action={dismissOffer}>
+                    <input type="hidden" name="offer_id" value={offer.id} />
+                    <SubmitButton className="btn small" pendingLabel="Hiding…">
+                      Hide
+                    </SubmitButton>
+                  </form>
+                </div>
+              </div>
+            ))}
+          </div>
+        </article>
+      ) : null}
       <section className="split">
         <article className="card">
           <h2>Reminder</h2>
@@ -168,6 +215,17 @@ export default async function PortalHome({
             <dt>Internet plan</dt>
             <dd>{person.plan_description}</dd>
           </dl>
+          <form action={setOfferOptOut} className="demo-row" style={{ marginTop: 14, alignItems: "center" }}>
+            <input type="hidden" name="off" value={person.offers_opt_out ? "0" : "1"} />
+            <span className="fine">
+              {person.offers_opt_out
+                ? "Offers from your provider are off. Bills and payment reminders still arrive."
+                : "You get new plans and special offers from your provider."}
+            </span>
+            <SubmitButton className="btn small" pendingLabel="Saving…">
+              {person.offers_opt_out ? "Turn offers on" : "Stop offers"}
+            </SubmitButton>
+          </form>
         </article>
       </section>
       <section className="split">

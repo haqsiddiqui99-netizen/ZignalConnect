@@ -7,6 +7,7 @@ const items: { href: string; label: string; exact?: boolean; also?: string[] }[]
   { href: "/provider", label: "Overview", exact: true },
   { href: "/provider/subscriber", label: "Subscribers", also: ["/provider/import", "/provider/payments"] },
   { href: "/provider/plans", label: "Catalogue" },
+  { href: "/provider/offers", label: "Offers" },
   { href: "/provider/revenue", label: "Revenue" },
   { href: "/provider/reports", label: "Report" },
   { href: "/provider/team", label: "My team" },

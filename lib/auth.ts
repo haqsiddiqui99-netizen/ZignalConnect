@@ -67,6 +67,21 @@ function sign(body: string) {
   return crypto.createHmac("sha256", secret()).update(body).digest("base64url");
 }
 
+/** A token for the one-click "stop offers" link, so the subscriber does not have to sign in. */
+export function offerUnsubscribeToken(customerId: number) {
+  return `${customerId}.${sign(`offers-off:${customerId}`).slice(0, 32)}`;
+}
+
+/** The subscriber the token belongs to, or 0 when it is not genuine. */
+export function readOfferUnsubscribeToken(token: string) {
+  const [idText, mac] = token.split(".");
+  const id = Number(idText);
+  if (!Number.isInteger(id) || id <= 0 || !mac) return 0;
+  const expected = sign(`offers-off:${id}`).slice(0, 32);
+  if (mac.length !== expected.length) return 0;
+  return crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(expected)) ? id : 0;
+}
+
 export async function setSession(uid: number, kind: "desk" | "operator" = "desk") {
   const body = Buffer.from(JSON.stringify({ uid, kind, exp: Date.now() + 1000 * 60 * 60 * 12 })).toString("base64url");
   const jar = await cookies();

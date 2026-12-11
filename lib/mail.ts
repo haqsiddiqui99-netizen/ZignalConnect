@@ -324,6 +324,57 @@ export function renewalMail(input: { ispName: string; signoff: string; title: st
   return letter({ ispName: input.ispName, signoff: input.signoff, subject: input.title, text, blocks });
 }
 
+export function offerMail(input: {
+  ispName: string;
+  name: string;
+  title: string;
+  body: string;
+  planLine: string;
+  validUntil: string;
+  unsubscribeLink: string;
+}) {
+  const origin = siteOrigin();
+  const text = [
+    `Hello ${input.name},`,
+    "",
+    input.title,
+    "",
+    input.body,
+    ...(input.planLine ? ["", input.planLine] : []),
+    ...(input.validUntil ? ["", `Offer valid until ${input.validUntil}.`] : []),
+    "",
+    `Sign in to your portal and tap "I'm interested", and ${input.ispName} will get in touch:`,
+    origin,
+    "",
+    "Best wishes,",
+    input.ispName,
+    "",
+    `To stop offer emails from ${input.ispName}, open: ${input.unsubscribeLink}`,
+    "Bills and payment reminders are not affected.",
+  ].join("\n");
+  const paragraphs = input.body
+    .split(/\n+/)
+    .filter((line) => line.trim())
+    .map(
+      (line) =>
+        `<p style="margin:14px 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.5;color:#6f675e;">${escapeHtml(line)}</p>`,
+    )
+    .join("");
+  const blocks = `
+    <p style="margin:22px 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.5;">Hello ${escapeHtml(input.name)},</p>
+    <p style="margin:14px 0 0;font-size:20px;line-height:1.4;">${escapeHtml(input.title)}</p>
+    ${paragraphs}
+    ${input.planLine ? `<p style="margin:14px 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.6;"><strong>${escapeHtml(input.planLine)}</strong></p>` : ""}
+    ${input.validUntil ? `<p style="margin:10px 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:14px;line-height:1.5;color:#b85c2a;">Offer valid until ${escapeHtml(input.validUntil)}.</p>` : ""}
+    <p style="margin:22px 0 0;">
+      <a href="${escapeHtml(origin)}" style="display:inline-block;background:#14261e;color:#f6f1e8;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;text-decoration:none;padding:12px 22px;border-radius:999px;">I'm interested</a>
+    </p>
+    <p style="margin:14px 0 0;font-family:'Segoe UI',Arial,sans-serif;font-size:13px;line-height:1.5;color:#6f675e;">Sign in to your portal and tap "I'm interested", and ${escapeHtml(input.ispName)} will get in touch.</p>`;
+  const mail = letter({ ispName: input.ispName, signoff: input.ispName, subject: `${input.title} | ${input.ispName}`, text, blocks });
+  const footer = `<p style="margin:16px auto 0;max-width:560px;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;line-height:1.5;color:#8a8278;text-align:center;">Bills and payment reminders are not affected. <a href="${escapeHtml(input.unsubscribeLink)}" style="color:#8a8278;">Stop offer emails from ${escapeHtml(input.ispName)}</a></p>`;
+  return { ...mail, html: mail.html.replace("</td>\n    </tr>\n  </table>\n</body>", `${footer}</td>\n    </tr>\n  </table>\n</body>`) };
+}
+
 export type MailJob = { to: string; subject: string; text: string; html?: string };
 export type MailResult = { ok: true } | { ok: false; reason: "unconfigured" | "failed"; detail: string };
 

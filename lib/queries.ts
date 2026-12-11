@@ -3,7 +3,7 @@ import { many, one, run } from "@/lib/db";
 import { open } from "@/lib/secret-box";
 import type { SupportFollowup, SupportRequest } from "@/lib/support";
 import { CATALOG, OVERAGE_RATE, STAFF_OVERAGE_RATE, customerLimit, isBillTerm, isProductPlan, overflowLimit, staffLimit, termQuote, type ProductPlan } from "@/lib/entitlements";
-import { isLineStatus, type LineStatus } from "@/lib/line-status";
+import { isLineStatus, lineStatusLabel, type LineStatus } from "@/lib/line-status";
 import type { BillCycle } from "@/lib/bill-cycle";
 import { addDays, addMonths, daysUntil, formatDate, monthBounds, monthLabel, todayISO } from "@/lib/format";
 
@@ -56,6 +56,7 @@ export type Subscriber = {
   disconnect_unpaid: number;
   promise_on: string;
   promise_was_down: number;
+  offers_opt_out: number;
 };
 
 export const ACCOUNT_CATEGORIES = [
@@ -211,7 +212,7 @@ const subscriberSelect = `
     p.description AS plan_description, c.renew_date, c.installation_date, c.notes,
     c.bill_cycle, c.plan_amount, c.plan_cycle, c.reminders, c.plan_frequency, c.plan_tax_included, c.plan_tax_percent,
     c.plan_billed, c.invoice_tax_included, c.invoice_tax_percent, c.password_via, c.line_name,
-    c.account_category, c.disconnect_unpaid, c.promise_on, c.promise_was_down
+    c.account_category, c.disconnect_unpaid, c.promise_on, c.promise_was_down, c.offers_opt_out
   FROM customers c
   JOIN users u ON u.id = c.user_id
   JOIN plans p ON p.id = c.plan_id
@@ -1198,4 +1199,235 @@ export function collectLine(provider: Pick<ProviderRecord, "collect_upi" | "bank
   if (ways.gateway) return "Credit card, debit card, net banking, UPI, and cash";
   if (ways.upi) return ways.bankSaved ? "UPI and cash. Cards and net banking wait for the payment gateway." : "UPI and cash";
   return ways.bankSaved ? "Cash only. Cards and net banking wait for the payment gateway." : "Cash only";
+}
+
+export type OfferAudience = {
+  all: boolean;
+  areas: string[];
+  cities: string[];
+  pincodes: string[];
+  categories: string[];
+  planIds: number[];
+  statuses: string[];
+  overdue: boolean;
+};
+
+export const EMPTY_AUDIENCE: OfferAudience = {
+  all: true,
+  areas: [],
+  cities: [],
+  pincodes: [],
+  categories: [],
+  planIds: [],
+  statuses: [],
+  overdue: false,
+};
+
+/** Reads the audience picker. `values(key)` returns every value sent for that field, from a form or the URL. */
+export function readAudience(values: (key: string) => string[]): OfferAudience {
+  const clean = (key: string, limit = 80) =>
+    [...new Set(values(key).map((value) => value.trim()).filter((value) => value && value.length <= limit))].slice(0, 200);
+  const audience: OfferAudience = {
+    all: values("audience")[0] !== "choose",
+    areas: clean("area"),
+    cities: clean("city"),
+    pincodes: clean("pincode", 12),
+    categories: clean("category").filter(isAccountCategory),
+    planIds: clean("plan").map(Number).filter((id) => Number.isInteger(id) && id > 0),
+    statuses: clean("status").filter(isLineStatus),
+    overdue: values("overdue")[0] === "1",
+  };
+  const narrowed =
+    audience.areas.length + audience.cities.length + audience.pincodes.length + audience.categories.length + audience.planIds.length + audience.statuses.length > 0 ||
+    audience.overdue;
+  if (!narrowed) audience.all = true;
+  return audience;
+}
+
+export function audienceSummary(audience: OfferAudience, planNames: Map<number, string>) {
+  if (audience.all) return "All subscribers";
+  const parts: string[] = [];
+  if (audience.areas.length) parts.push(`Area: ${audience.areas.join(", ")}`);
+  if (audience.cities.length) parts.push(`City: ${audience.cities.join(", ")}`);
+  if (audience.pincodes.length) parts.push(`PIN: ${audience.pincodes.join(", ")}`);
+  if (audience.categories.length) parts.push(`Category: ${audience.categories.join(", ")}`);
+  if (audience.planIds.length) parts.push(`Plan: ${audience.planIds.map((id) => planNames.get(id) ?? `#${id}`).join(", ")}`);
+  if (audience.statuses.length) parts.push(`Status: ${audience.statuses.map(lineStatusLabel).join(", ")}`);
+  if (audience.overdue) parts.push("Overdue only");
+  return parts.join(" · ");
+}
+
+export function parseAudience(stored: string): OfferAudience {
+  try {
+    return { ...EMPTY_AUDIENCE, ...(JSON.parse(stored) as Partial<OfferAudience>) };
+  } catch {
+    return EMPTY_AUDIENCE;
+  }
+}
+
+export type OfferTarget = {
+  id: number;
+  name: string;
+  email: string;
+  area: string;
+  city: string;
+  pincode: string;
+  plan_name: string;
+  status: string;
+  offers_opt_out: number;
+};
+
+function audienceWhere(providerId: number, audience: OfferAudience) {
+  const where = ["u.provider_id = ?"];
+  const params: Array<string | number> = [providerId];
+  if (audience.all) return { where, params };
+  const within = (column: string, values: Array<string | number>) => {
+    if (values.length === 0) return;
+    where.push(`${column} IN (${values.map(() => "?").join(", ")})`);
+    params.push(...values);
+  };
+  within("c.area", audience.areas);
+  within("c.city", audience.cities);
+  within("c.pincode", audience.pincodes);
+  within("c.account_category", audience.categories);
+  within("c.plan_id", audience.planIds);
+  within("c.status", audience.statuses);
+  if (audience.overdue) {
+    where.push("c.renew_date < ?");
+    params.push(todayISO());
+  }
+  return { where, params };
+}
+
+/** Everyone the audience matches, including subscribers who turned offers off (they are skipped when sending). */
+export function offerAudience(providerId: number, audience: OfferAudience) {
+  const { where, params } = audienceWhere(providerId, audience);
+  return many<OfferTarget>(
+    `SELECT c.id, u.name, u.email, c.area, c.city, c.pincode, COALESCE(NULLIF(c.plan_label, ''), p.name) AS plan_name,
+            c.status, c.offers_opt_out
+     FROM customers c
+     JOIN users u ON u.id = c.user_id
+     JOIN plans p ON p.id = c.plan_id
+     WHERE ${where.join(" AND ")}
+     ORDER BY u.name`,
+    ...params,
+  );
+}
+
+export function audienceOptions(providerId: number) {
+  const distinct = (column: string) =>
+    many<{ value: string }>(
+      `SELECT DISTINCT TRIM(c.${column}) AS value
+       FROM customers c JOIN users u ON u.id = c.user_id
+       WHERE u.provider_id = ? AND TRIM(c.${column}) <> ''
+       ORDER BY value`,
+      providerId,
+    ).map((row) => row.value);
+  return {
+    areas: distinct("area"),
+    cities: distinct("city"),
+    pincodes: distinct("pincode"),
+    plans: many<{ id: number; name: string }>(
+      "SELECT id, name FROM plans WHERE provider_id = ? ORDER BY speed_mbps, name",
+      providerId,
+    ),
+  };
+}
+
+export type Offer = {
+  id: number;
+  provider_id: number;
+  title: string;
+  body: string;
+  plan_id: number;
+  discount_id: number;
+  valid_until: string;
+  audience: string;
+  channels: string;
+  sent: number;
+  failed: number;
+  created_by: string;
+  created_at: string;
+  plan_name: string;
+  discount_name: string;
+  recipients: number;
+  interested: number;
+};
+
+const offerSelect = `
+  SELECT o.*,
+         COALESCE(p.name, '') AS plan_name,
+         COALESCE(d.name, '') AS discount_name,
+         (SELECT COUNT(*) FROM offer_recipients r WHERE r.offer_id = o.id) AS recipients,
+         (SELECT COUNT(*) FROM offer_recipients r WHERE r.offer_id = o.id AND r.interested_at <> '') AS interested
+  FROM offers o
+  LEFT JOIN plans p ON p.id = o.plan_id
+  LEFT JOIN discount_catalogue d ON d.id = o.discount_id`;
+
+export function listOffers(providerId: number) {
+  return many<Offer>(`${offerSelect} WHERE o.provider_id = ? ORDER BY o.id DESC`, providerId);
+}
+
+export function getOffer(id: number, providerId: number) {
+  return one<Offer>(`${offerSelect} WHERE o.id = ? AND o.provider_id = ?`, id, providerId);
+}
+
+export function offersSentToday(providerId: number) {
+  return (
+    one<{ n: number }>("SELECT COUNT(*) AS n FROM offers WHERE provider_id = ? AND substr(created_at, 1, 10) = ?", providerId, todayISO())?.n ?? 0
+  );
+}
+
+export type OfferRecipient = {
+  customer_id: number;
+  name: string;
+  email: string;
+  area: string;
+  plan_name: string;
+  email_status: string;
+  interested_at: string;
+};
+
+export function listOfferRecipients(offerId: number, providerId: number) {
+  return many<OfferRecipient>(
+    `SELECT r.customer_id, u.name, u.email, c.area, COALESCE(NULLIF(c.plan_label, ''), p.name) AS plan_name,
+            r.email_status, r.interested_at
+     FROM offer_recipients r
+     JOIN offers o ON o.id = r.offer_id
+     JOIN customers c ON c.id = r.customer_id
+     JOIN users u ON u.id = c.user_id
+     JOIN plans p ON p.id = c.plan_id
+     WHERE r.offer_id = ? AND o.provider_id = ?
+     ORDER BY (r.interested_at = '') ASC, r.interested_at DESC, u.name`,
+    offerId,
+    providerId,
+  );
+}
+
+export type CustomerOffer = {
+  id: number;
+  title: string;
+  body: string;
+  valid_until: string;
+  created_at: string;
+  plan_name: string;
+  discount_name: string;
+  interested_at: string;
+};
+
+/** Offers a subscriber can still act on: not expired and not dismissed. */
+export function listCustomerOffers(customerId: number) {
+  return many<CustomerOffer>(
+    `SELECT o.id, o.title, o.body, o.valid_until, o.created_at,
+            COALESCE(p.name, '') AS plan_name, COALESCE(d.name, '') AS discount_name, r.interested_at
+     FROM offer_recipients r
+     JOIN offers o ON o.id = r.offer_id
+     LEFT JOIN plans p ON p.id = o.plan_id
+     LEFT JOIN discount_catalogue d ON d.id = o.discount_id
+     WHERE r.customer_id = ? AND r.dismissed_at = '' AND (o.valid_until = '' OR o.valid_until >= ?)
+     ORDER BY o.id DESC
+     LIMIT 5`,
+    customerId,
+    todayISO(),
+  );
 }

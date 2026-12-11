@@ -1022,6 +1022,7 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
     ["disconnect_unpaid", "INTEGER NOT NULL DEFAULT 0"],
     ["promise_on", "TEXT NOT NULL DEFAULT ''"],
     ["promise_was_down", "INTEGER NOT NULL DEFAULT 0"],
+    ["offers_opt_out", "INTEGER NOT NULL DEFAULT 0"],
   ];
   for (const [name, definition] of adds) {
     if (!columns.has(name)) db.exec(`ALTER TABLE customers ADD COLUMN ${name} ${definition}`);
@@ -1083,6 +1084,32 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
       decided_by TEXT NOT NULL DEFAULT '',
       payment_id INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS offers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      provider_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      plan_id INTEGER NOT NULL DEFAULT 0,
+      discount_id INTEGER NOT NULL DEFAULT 0,
+      valid_until TEXT NOT NULL DEFAULT '',
+      audience TEXT NOT NULL DEFAULT '',
+      channels TEXT NOT NULL DEFAULT 'portal',
+      sent INTEGER NOT NULL DEFAULT 0,
+      failed INTEGER NOT NULL DEFAULT 0,
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_offers_provider ON offers(provider_id, created_at);
+    CREATE TABLE IF NOT EXISTS offer_recipients (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      offer_id INTEGER NOT NULL,
+      customer_id INTEGER NOT NULL,
+      email_status TEXT NOT NULL DEFAULT 'skipped',
+      interested_at TEXT NOT NULL DEFAULT '',
+      dismissed_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_offer_recipient_once ON offer_recipients(offer_id, customer_id);
+    CREATE INDEX IF NOT EXISTS idx_offer_recipients_customer ON offer_recipients(customer_id);
   `);
   if (columnNames(db, "plan_coupons").size > 0 && !columnNames(db, "plan_coupons").has("provider_id")) {
     db.exec("ALTER TABLE plan_coupons ADD COLUMN provider_id INTEGER NOT NULL DEFAULT 0");

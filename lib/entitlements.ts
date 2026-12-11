@@ -9,7 +9,7 @@ export type ProductPlan =
 
 export type PlanFamily = "pro" | "ultra" | "premium";
 
-export type Feature = "customBrand" | "logo" | "emailReminders" | "reports" | "sms" | "onlinePay" | "areas" | "renewalReminders";
+export type Feature = "customBrand" | "logo" | "emailReminders" | "reports" | "sms" | "onlinePay" | "areas" | "renewalReminders" | "offers";
 
 // Never below a plan's own per-subscriber rate (Pro is about ₹4), so extras are not cheaper than the base.
 export const OVERAGE_RATE = 4;
@@ -108,6 +108,7 @@ export const PLAN_POINTS: { label: string; plans: PlanFamily[] }[] = [
   { label: "Payment reminders 3 days before the due date and on the due date", plans: ["pro", "ultra", "premium"] },
   { label: "Email renewal reminders", plans: ["pro", "ultra", "premium"] },
   { label: "Collection report and export", plans: ["pro", "ultra", "premium"] },
+  { label: "Promotional offers to all subscribers or by area, city, plan, or category", plans: ["pro", "ultra", "premium"] },
   { label: "3 staff logins", plans: ["pro"] },
   { label: "10 staff logins", plans: ["ultra"] },
   { label: "20 staff logins for every 10,000 subscribers", plans: ["premium"] },
@@ -128,6 +129,7 @@ const FEATURES: Record<Feature, PlanFamily[]> = {
   onlinePay: ["pro", "ultra", "premium"],
   areas: ["pro", "ultra", "premium"],
   renewalReminders: ["pro", "ultra", "premium"],
+  offers: ["pro", "ultra", "premium"],
 };
 
 export function isProductPlan(value: string): value is ProductPlan {
