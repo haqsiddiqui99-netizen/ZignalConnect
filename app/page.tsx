@@ -1,12 +1,13 @@
 import Link from "next/link";
-import { cancelLogin, confirmLogin, login, resendLoginCode } from "@/lib/actions";
+import { cancelLogin, confirmLogin, login } from "@/lib/actions";
 import { getSession, homePath } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { CATALOG } from "@/lib/entitlements";
 import { formatInr } from "@/lib/format";
-import { pendingLogin } from "@/lib/login-code";
+import { LOGIN_CODE_RESEND_MS, pendingLogin } from "@/lib/login-code";
 import { BrandMark } from "@/components/brand-mark";
 import { DemoVideo } from "@/components/demo-video";
+import { LoginCodeResend } from "@/components/login-code-resend";
 import { LoginPassword } from "@/components/login-password";
 import { SITE_LINKS } from "@/components/site-shell";
 import { Banner } from "@/components/ui";
@@ -134,9 +135,7 @@ export default async function LoginPage({
                 </label>
                 <SubmitButton>Continue</SubmitButton>
               </form>
-              <form action={resendLoginCode} style={{ marginTop: 10 }}>
-                <SubmitButton className="btn">Send a new code</SubmitButton>
-              </form>
+              <LoginCodeResend sentAt={pending.sentAt} waitMs={LOGIN_CODE_RESEND_MS} />
               <form action={cancelLogin}>
                 <p className="fine" style={{ marginTop: 14 }}>
                   <button className="linkish" type="submit">

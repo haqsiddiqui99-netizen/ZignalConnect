@@ -7,6 +7,8 @@ export const LOGIN_CODE_ENABLED = true;
 
 const MINUTES = 10;
 const MAX_ATTEMPTS = 5;
+/** How long the user must wait before "Send a new code" works again. */
+export const LOGIN_CODE_RESEND_MS = 60_000;
 
 type LoginKind = "desk" | "operator";
 
@@ -108,7 +110,10 @@ export async function pendingLogin() {
 export async function replaceLoginCode() {
   const row = await currentRow();
   if (!row) return { ok: false as const, reason: "expired" as const };
-  if (Date.now() - Number(row.created_at) < 30_000) return { ok: false as const, reason: "soon" as const };
+  const waitMs = LOGIN_CODE_RESEND_MS - (Date.now() - Number(row.created_at));
+  if (waitMs > 0) {
+    return { ok: false as const, reason: "soon" as const, waitSec: Math.max(1, Math.ceil(waitMs / 1000)) };
+  }
   const code = freshCode();
   const now = Date.now();
   run(

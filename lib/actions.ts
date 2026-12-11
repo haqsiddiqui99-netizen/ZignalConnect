@@ -201,7 +201,10 @@ export async function resendLoginCode() {
   const next = await replaceLoginCode();
   if (!next.ok) {
     go(next.reason === "soon" ? "/?step=code" : "/", {
-      error: next.reason === "soon" ? "Wait a moment before asking for another code." : "That sign-in code has expired. Sign in again.",
+      error:
+        next.reason === "soon"
+          ? `Code not received? You can send a new one in ${next.waitSec} second${next.waitSec === 1 ? "" : "s"}.`
+          : "That sign-in code has expired. Sign in again.",
     });
   }
   if (isBlocked(`code:${next.email}`, CODES_PER_WINDOW, LOGIN_WINDOW)) {

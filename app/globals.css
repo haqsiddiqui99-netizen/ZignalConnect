@@ -586,6 +586,23 @@ svg.brand-mark { display: block; background: #14261e; box-shadow: inset 0 0 0 1p
 .panel-card form.stack { gap: 16px; }
 .panel-card form.stack > .btn { margin-top: 27px; }
 .panel-card form .btn { width: 100%; }
+.login-resend {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: var(--text-fine);
+  line-height: 1.45;
+}
+.login-resend strong {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  letter-spacing: 0.04em;
+}
+.login-resend.ready {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
 button.linkish {
   border: 0;
   background: none;
