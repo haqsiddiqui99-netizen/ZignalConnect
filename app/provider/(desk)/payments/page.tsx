@@ -46,7 +46,7 @@ export default async function ImportPaymentsPage({
           <div className="stack after-form">
             <strong>Use the Payments tab.</strong>
             <ol className="fine info-list">
-              <li>Email finds the subscriber. When mobile or name is filled in, it has to match that subscriber. A blank email can match on mobile alone.</li>
+              <li>user_id finds the subscriber, such as amehta1. When mobile or name is filled in, it has to match that subscriber. A blank user_id can match on mobile alone.</li>
               <li>Source is a dropdown: UPI, Cash, or Internet.</li>
               <li>Payment amount is whole rupees. Date can be YYYY-MM-DD or DD/MM/YYYY.</li>
               <li>Transaction id is stored on the receipt. Leave it blank for cash and a reference is created. The same transaction id is not recorded twice.</li>

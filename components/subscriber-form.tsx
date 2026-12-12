@@ -8,6 +8,7 @@ import { ServiceAddressFields } from "@/components/service-address";
 import { ChargeFields } from "@/components/charge-fields";
 import { InvoiceTaxFields } from "@/components/plan-bill-fields";
 import { ResettableForm } from "@/components/guarded-form";
+import { UserIdField } from "@/components/user-id-field";
 
 function Choice({ name, yes, no, on }: { name: string; yes: string; no: string; on: boolean }) {
   return (
@@ -147,6 +148,9 @@ export function SubscriberForm({
             </span>
             <input name="email" type="email" required pattern="[^ @]+@[^ @]+[.][^ @]+" title="Enter a valid email" autoComplete="email" defaultValue={subscriber?.email ?? ""} placeholder="Email to receive notification" />
           </label>
+        </div>
+        <div className="row-2">
+          <UserIdField value={subscriber?.user_code ?? ""} customerId={subscriber?.id} />
         </div>
       </section>
       <section className="form-block">

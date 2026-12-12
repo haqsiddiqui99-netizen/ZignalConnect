@@ -4,6 +4,7 @@ import { open } from "@/lib/secret-box";
 import type { SupportFollowup, SupportRequest } from "@/lib/support";
 import { CATALOG, OVERAGE_RATE, STAFF_OVERAGE_RATE, customerLimit, isBillTerm, isProductPlan, overflowLimit, staffLimit, termQuote, type ProductPlan } from "@/lib/entitlements";
 import { isLineStatus, lineStatusLabel, type LineStatus } from "@/lib/line-status";
+import { nextFreeUserId, normalizeUserId, userIdBase } from "@/lib/user-id";
 import type { BillCycle } from "@/lib/bill-cycle";
 import { addDays, addMonths, daysUntil, formatDate, monthBounds, monthLabel, todayISO } from "@/lib/format";
 
@@ -57,6 +58,7 @@ export type Subscriber = {
   promise_on: string;
   promise_was_down: number;
   offers_opt_out: number;
+  user_code: string;
 };
 
 export const ACCOUNT_CATEGORIES = [
@@ -212,7 +214,7 @@ const subscriberSelect = `
     p.description AS plan_description, c.renew_date, c.installation_date, c.notes,
     c.bill_cycle, c.plan_amount, c.plan_cycle, c.reminders, c.plan_frequency, c.plan_tax_included, c.plan_tax_percent,
     c.plan_billed, c.invoice_tax_included, c.invoice_tax_percent, c.password_via, c.line_name,
-    c.account_category, c.disconnect_unpaid, c.promise_on, c.promise_was_down, c.offers_opt_out
+    c.account_category, c.disconnect_unpaid, c.promise_on, c.promise_was_down, c.offers_opt_out, c.user_code
   FROM customers c
   JOIN users u ON u.id = c.user_id
   JOIN plans p ON p.id = c.plan_id
@@ -547,8 +549,8 @@ export function listSubscribers(providerId: number, filters: { q?: string; statu
   const q = filters.q?.trim();
   if (q) {
     const like = `%${q.replace(/[%_]/g, "")}%`;
-    where.push("(u.name LIKE ? OR u.email LIKE ? OR c.mobile LIKE ? OR c.city LIKE ? OR c.address LIKE ? OR c.area LIKE ?)");
-    params.push(like, like, like, like, like, like);
+    where.push("(u.name LIKE ? OR u.email LIKE ? OR c.user_code LIKE ? OR c.mobile LIKE ? OR c.city LIKE ? OR c.address LIKE ? OR c.area LIKE ?)");
+    params.push(like, like, like, like, like, like, like);
   }
   if (filters.status && isLineStatus(filters.status)) {
     where.push("c.status = ?");
@@ -579,6 +581,39 @@ export function listSubscribers(providerId: number, filters: { q?: string; statu
 
 export function getSubscriber(id: number, providerId: number) {
   return one<Subscriber>(`${subscriberSelect} WHERE c.id = ? AND u.provider_id = ?`, id, providerId);
+}
+
+/** True when another subscriber on this desk already has this user_id. */
+export function userIdTaken(providerId: number, code: string, exceptCustomerId = 0) {
+  return Boolean(
+    one<{ id: number }>(
+      `SELECT c.id FROM customers c JOIN users u ON u.id = c.user_id
+       WHERE u.provider_id = ? AND lower(c.user_code) = ? AND c.id <> ?`,
+      providerId,
+      normalizeUserId(code),
+      exceptCustomerId,
+    ),
+  );
+}
+
+/** The next free amehta1-style user_id on this desk, from the subscriber's name or a typed base. */
+export function suggestUserId(providerId: number, nameOrBase: string) {
+  const typed = normalizeUserId(nameOrBase).replace(/\d+$/, "");
+  const base = /^[a-z][a-z0-9._-]{1,27}$/.test(typed) && !/\s/.test(nameOrBase.trim()) ? typed : userIdBase(nameOrBase);
+  const taken = new Set(
+    many<{ code: string }>(
+      `SELECT lower(c.user_code) AS code FROM customers c JOIN users u ON u.id = c.user_id
+       WHERE u.provider_id = ? AND lower(c.user_code) LIKE ?`,
+      providerId,
+      `${base.replace(/[%_]/g, "")}%`,
+    ).map((row) => row.code),
+  );
+  return nextFreeUserId(base, taken);
+}
+
+/** The subscriber on this desk with this user_id. */
+export function findByUserId(providerId: number, code: string) {
+  return one<Subscriber>(`${subscriberSelect} WHERE u.provider_id = ? AND lower(c.user_code) = ?`, providerId, normalizeUserId(code));
 }
 
 export function getSubscriberByUserId(userId: number) {

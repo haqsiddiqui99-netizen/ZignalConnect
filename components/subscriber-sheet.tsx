@@ -27,6 +27,7 @@ export function SubscriberSheet({ person, showArea }: { person: Subscriber; show
       </div>
       <dl className="fact-grid">
         <Fact label="Name" value={person.name} />
+        <Fact label="User ID" value={person.user_code} />
         <Fact label="Portal email" value={person.email} />
         <Fact label="Account category" value={person.account_category || "Residential"} />
         <Fact label="Send payment reminder" value={person.reminders ? "Yes" : "No"} />

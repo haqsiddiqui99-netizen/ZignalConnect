@@ -1,7 +1,9 @@
 import ExcelJS from "exceljs";
 import { findSheet, readSheet, type SheetRow } from "@/lib/catalogue-book";
+import { USER_ID_HEADERS } from "@/lib/customer-book";
 
 const HEADERS: Record<string, string> = {
+  ...USER_ID_HEADERS,
   email: "email",
   "portal email": "email",
   mobile: "mobile",
@@ -40,9 +42,10 @@ export async function readPaymentWorkbook(bytes: Buffer): Promise<{ ok: true; ro
   await workbook.xlsx.load(bytes as unknown as ExcelJS.Buffer);
   const sheet = findSheet(workbook, "Payments") ?? findSheet(workbook, "Payment");
   if (!sheet) return { ok: false, error: "Download the template. The file needs a Payments tab." };
-  const parsed = readSheet(sheet, HEADERS, ["email", "amount", "date", "source"]);
-  if ("error" in parsed) {
-    return { ok: false, error: "Download the template. The Payments tab needs email, payment amount, date, and source columns." };
+  const parsed = readSheet(sheet, HEADERS, ["amount", "date", "source"]);
+  const keyed = "error" in parsed || parsed.rows.length === 0 || ["userId", "email", "mobile"].some((key) => key in parsed.rows[0].cells);
+  if ("error" in parsed || !keyed) {
+    return { ok: false, error: "Download the template. The Payments tab needs user_id, payment amount, date, and source columns." };
   }
   return { ok: true, rows: parsed.rows };
 }
@@ -63,9 +66,9 @@ function columnLetter(index: number) {
 export async function paymentWorkbook() {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("Payments");
-  const columns = ["email", "mobile", "name", "payment amount", "date", "source", "transaction id"];
+  const columns = ["user_id", "mobile", "name", "payment amount", "date", "source", "transaction id"];
   sheet.addRow(columns);
-  sheet.addRow(["name@mail.com", "9820091104", "Subscriber name", 999, "2026-10-01", "UPI", "TXN1001"]);
+  sheet.addRow(["amehta1", "9820091104", "Arjun Mehta", 999, "2026-10-01", "UPI", "TXN1001"]);
   sheet.getRow(1).font = { bold: true };
   sheet.views = [{ state: "frozen", ySplit: 1 }];
   sheet.columns.forEach((column) => {

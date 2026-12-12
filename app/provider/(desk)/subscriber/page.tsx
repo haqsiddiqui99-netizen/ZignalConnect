@@ -73,7 +73,7 @@ export default async function CustomersPage({
       </section>
       <div className="subscriber-tools">
         <FilterForm className="filters" key={[params.q, params.billing, params.status].join("|")}>
-          <input name="q" placeholder="Name, mobile, city, email" defaultValue={params.q ?? ""} />
+          <input name="q" placeholder="Name, user ID, mobile, city, email" defaultValue={params.q ?? ""} />
           <select name="billing" defaultValue={params.billing ?? ""}>
             <option value="">All billing</option>
             <option value="due">Due in 7 days</option>
@@ -106,6 +106,7 @@ export default async function CustomersPage({
                 <tr>
                   <th className="num">No.</th>
                   <th>Subscriber</th>
+                  <th>User ID</th>
                   <th>Contact</th>
                   <th>Internet plan</th>
                   <th>Renewal</th>
@@ -126,6 +127,9 @@ export default async function CustomersPage({
                       <div>
                         <LineId id={person.id} /> · {person.city}
                       </div>
+                    </td>
+                    <td>
+                      <code>{person.user_code}</code>
                     </td>
                     <td>
                       {person.mobile}

@@ -4,7 +4,14 @@ import { findSheet, readSheet, type SheetRow } from "@/lib/catalogue-book";
 import { TAX_PRESETS } from "@/lib/charges";
 import { ACCOUNT_CATEGORIES } from "@/lib/queries";
 
+export const USER_ID_HEADERS: Record<string, string> = {
+  user_id: "userId",
+  "user id": "userId",
+  userid: "userId",
+};
+
 const ACCOUNT_HEADERS: Record<string, string> = {
+  ...USER_ID_HEADERS,
   name: "name",
   email: "email",
   "portal email": "email",
@@ -37,6 +44,7 @@ const ACCOUNT_HEADERS: Record<string, string> = {
 };
 
 const PLAN_HEADERS: Record<string, string> = {
+  ...USER_ID_HEADERS,
   email: "email",
   "portal email": "email",
   name: "name",
@@ -57,6 +65,7 @@ const PLAN_HEADERS: Record<string, string> = {
 };
 
 const CHARGE_HEADERS: Record<string, string> = {
+  ...USER_ID_HEADERS,
   email: "email",
   "portal email": "email",
   name: "name",
@@ -69,6 +78,7 @@ const CHARGE_HEADERS: Record<string, string> = {
 };
 
 const DISCOUNT_HEADERS: Record<string, string> = {
+  ...USER_ID_HEADERS,
   email: "email",
   "portal email": "email",
   name: "name",
@@ -76,6 +86,16 @@ const DISCOUNT_HEADERS: Record<string, string> = {
   promo: "name",
   "promo name": "name",
 };
+
+export const OLD_TEMPLATE = "Download the new template. Tabs now use user_id.";
+
+/** Reads a tab that must carry a user_id column; an email-only tab is the old template. */
+export function keyedSheet(sheet: ExcelJS.Worksheet, headers: Record<string, string>, required: string[]): { rows: SheetRow[] } | { error: string } {
+  const read = readSheet(sheet, headers, required);
+  if ("error" in read) return read;
+  if (read.rows.length > 0 && !("userId" in read.rows[0].cells)) return { error: `${sheet.name}: ${OLD_TEMPLATE}` };
+  return read;
+}
 
 export async function readCustomerWorkbook(bytes: Buffer): Promise<
   | { ok: true; accounts: SheetRow[]; plans: SheetRow[]; charges: SheetRow[]; discounts: SheetRow[] }
@@ -90,10 +110,10 @@ export async function readCustomerWorkbook(bytes: Buffer): Promise<
   if (!accountSheet && !planSheet && !chargeSheet && !discountSheet) {
     return { ok: false, error: "Download the template. The file needs Account, Internet plan, One-time charge, or Discount tabs." };
   }
-  const accounts = accountSheet ? readSheet(accountSheet, ACCOUNT_HEADERS, ["name", "email", "mobile", "address", "city"]) : { rows: [] as SheetRow[] };
-  const plans = planSheet ? readSheet(planSheet, PLAN_HEADERS, ["email", "name"]) : { rows: [] as SheetRow[] };
-  const charges = chargeSheet ? readSheet(chargeSheet, CHARGE_HEADERS, ["email", "name"]) : { rows: [] as SheetRow[] };
-  const discounts = discountSheet ? readSheet(discountSheet, DISCOUNT_HEADERS, ["email", "name"]) : { rows: [] as SheetRow[] };
+  const accounts = accountSheet ? keyedSheet(accountSheet, ACCOUNT_HEADERS, ["name", "email", "mobile", "address", "city"]) : { rows: [] as SheetRow[] };
+  const plans = planSheet ? keyedSheet(planSheet, PLAN_HEADERS, ["name"]) : { rows: [] as SheetRow[] };
+  const charges = chargeSheet ? keyedSheet(chargeSheet, CHARGE_HEADERS, ["name"]) : { rows: [] as SheetRow[] };
+  const discounts = discountSheet ? keyedSheet(discountSheet, DISCOUNT_HEADERS, ["name"]) : { rows: [] as SheetRow[] };
   if ("error" in accounts) return { ok: false, error: accounts.error };
   if ("error" in plans) return { ok: false, error: plans.error };
   if ("error" in charges) return { ok: false, error: charges.error };
@@ -159,6 +179,7 @@ export async function customerWorkbook(catalogue: { plans: string[]; charges: st
   const account = workbook.addWorksheet("Account");
   const accountColumns = [
     "name",
+    "user_id",
     "email",
     "mobile",
     "PIN code",
@@ -174,25 +195,25 @@ export async function customerWorkbook(catalogue: { plans: string[]; charges: st
     "Tax on invoice(%)",
   ];
   account.addRow(accountColumns);
-  account.addRow(["Arjun Mehta", "arjun.mehta@mail.com", "9820091104", "400001", "14, Pali Hill Road", "Mumbai", "Residential", "Yes", "No", "2026-02-01", "ONT in the living room", "West", "Monthly", "Included"]);
+  account.addRow(["Arjun Mehta", "amehta1", "arjun.mehta@mail.com", "9820091104", "400001", "14, Pali Hill Road", "Mumbai", "Residential", "Yes", "No", "2026-02-01", "ONT in the living room", "West", "Monthly", "Included"]);
   styleSheet(account);
 
   const plans = workbook.addWorksheet("Internet plan");
-  const planColumns = ["email", "Internet Plan name", "Internet Plan Frequency", "Internet Plan amount", "Internet Plan Tax", "Activation date"];
+  const planColumns = ["user_id", "Internet Plan name", "Internet Plan Frequency", "Internet Plan amount", "Internet Plan Tax", "Activation date"];
   plans.addRow(planColumns);
-  plans.addRow(["arjun.mehta@mail.com", planName, "Monthly", "", "", "2026-02-01"]);
+  plans.addRow(["amehta1", planName, "Monthly", "", "", "2026-02-01"]);
   styleSheet(plans);
 
   const charges = workbook.addWorksheet("One-time charge");
-  const chargeColumns = ["email", "Charge name", "Amount", "Tax", "Activation date"];
+  const chargeColumns = ["user_id", "Charge name", "Amount", "Tax", "Activation date"];
   charges.addRow(chargeColumns);
-  if (chargeName) charges.addRow(["arjun.mehta@mail.com", chargeName, "", "", "2026-02-01"]);
+  if (chargeName) charges.addRow(["amehta1", chargeName, "", "", "2026-02-01"]);
   styleSheet(charges);
 
   const discounts = workbook.addWorksheet("Discount");
-  const discountColumns = ["email", "Discount name"];
+  const discountColumns = ["user_id", "Discount name"];
   discounts.addRow(discountColumns);
-  if (discountName) discounts.addRow(["arjun.mehta@mail.com", discountName]);
+  if (discountName) discounts.addRow(["amehta1", discountName]);
   styleSheet(discounts);
 
   const lists = workbook.addWorksheet("Lists", { state: "veryHidden" });

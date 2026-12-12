@@ -63,7 +63,8 @@ import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { blankChargeAmount, invoiceFor, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { paymentSource, readPaymentWorkbook } from "@/lib/payment-book";
-import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listCustomerCharges, listOpenDesks, listCustomerDiscounts, listCustomerExtraPlans, offerAudience, offersSentToday, readAudience, SUPPORT_PRIORITIES, SUPPORT_TOPICS } from "@/lib/queries";
+import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listCustomerCharges, listOpenDesks, listCustomerDiscounts, listCustomerExtraPlans, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken } from "@/lib/queries";
+import { isValidUserId, normalizeUserId, USER_ID_RULE } from "@/lib/user-id";
 import { SUPPORT_STATUSES, supportIsFinished } from "@/lib/support";
 
 // Wrong-password limits. A locked email or address waits out the window; a right password clears the email's count.
@@ -258,6 +259,7 @@ type SubscriberInput = {
   lineName: string;
   accountCategory: string;
   disconnectUnpaid: number;
+  userCode: string;
 };
 
 function readSubscriberInput(
@@ -287,8 +289,15 @@ function readSubscriberInput(
   const lineName = readText(formData, "line_name");
   const accountCategory = readText(formData, "account_category");
   const disconnectUnpaid = readText(formData, "disconnect_unpaid") === "yes" ? 1 : 0;
+  const userCode = normalizeUserId(readText(formData, "user_code"));
+  const customerId = Number(formData.get("customer_id")) || 0;
 
   if (name.length < 2) return { ok: false, error: "Enter the subscriber's name." };
+  if (!userCode) return { ok: false, error: "Enter a user_id, such as amehta1." };
+  if (!isValidUserId(userCode)) return { ok: false, error: `Use a valid user_id: ${USER_ID_RULE}` };
+  if (userIdTaken(providerId, userCode, customerId)) {
+    return { ok: false, error: `The user_id ${userCode} is already used. Try ${suggestUserId(providerId, userCode)}.` };
+  }
   if (!/^\S+@\S+\.\S+$/.test(email)) return { ok: false, error: "Enter a valid email for the portal login." };
   if (!/^[6-9]\d{9}$/.test(mobile)) return { ok: false, error: "Enter a 10-digit mobile number." };
   if (address.length < 4) return { ok: false, error: "Enter the service address." };
@@ -335,8 +344,22 @@ function readSubscriberInput(
       lineName,
       accountCategory,
       disconnectUnpaid,
+      userCode,
     },
   };
+}
+
+/** Checks a user_id on the subscriber form before saving. */
+export async function checkUserId(code: string, name: string, customerId?: number) {
+  const session = await requireRole("admin");
+  const value = normalizeUserId(String(code ?? ""));
+  const suggestion = suggestUserId(session.providerId, value || String(name ?? ""));
+  if (!value) return { ok: false, available: false, message: `Enter a user_id. Try ${suggestion}.`, suggestion };
+  if (!isValidUserId(value)) return { ok: false, available: false, message: USER_ID_RULE, suggestion };
+  if (userIdTaken(session.providerId, value, Number(customerId) || 0)) {
+    return { ok: true, available: false, message: `${value} is already used. Try ${suggestion}.`, suggestion };
+  }
+  return { ok: true, available: true, message: `${value} is available.`, suggestion: value };
 }
 
 async function syncNetworkLine(providerId: number, lineName: string, up: boolean, options?: { quietIfIdle?: boolean }) {
@@ -538,7 +561,7 @@ export async function createSubscriber(formData: FormData) {
       input.planLabel,
     );
     customerId = Number(customer.lastInsertRowid);
-    run("UPDATE customers SET line_name = ? WHERE id = ?", input.lineName, customerId);
+    run("UPDATE customers SET line_name = ?, user_code = ? WHERE id = ?", input.lineName, input.userCode, customerId);
     for (const charge of charges.charges) {
       run(
         "INSERT INTO customer_charges (customer_id, kind, label, frequency, bill_cycle, amount, tax_included, tax_percent) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -615,7 +638,7 @@ export async function updateSubscriber(formData: FormData) {
     run("UPDATE users SET name = ?, email = ? WHERE id = ?", input.name, input.email, current.user_id);
     run(
       `UPDATE customers
-       SET mobile = ?, address = ?, city = ?, pincode = ?, state = ?, country = ?, status = ?, plan_id = ?, renew_date = ?, installation_date = ?, notes = ?, area = ?, bill_cycle = ?, reminders = ?, account_category = ?, disconnect_unpaid = ?, plan_amount = ?, plan_label = ?, line_name = ?
+       SET mobile = ?, address = ?, city = ?, pincode = ?, state = ?, country = ?, status = ?, plan_id = ?, renew_date = ?, installation_date = ?, notes = ?, area = ?, bill_cycle = ?, reminders = ?, account_category = ?, disconnect_unpaid = ?, plan_amount = ?, plan_label = ?, line_name = ?, user_code = ?
        WHERE id = ?`,
       input.mobile,
       input.address,
@@ -636,6 +659,7 @@ export async function updateSubscriber(formData: FormData) {
       input.planId === current.plan_id ? current.plan_amount : 0,
       input.planId === current.plan_id ? current.plan_label : "",
       input.lineName,
+      input.userCode,
       id,
     );
     db.exec("COMMIT");
@@ -1966,8 +1990,12 @@ function sheetEmail(row: SheetRow) {
   return (row.cells.email ?? "").trim().toLowerCase();
 }
 
-function rowsFor(rows: SheetRow[], email: string) {
-  return rows.filter((row) => sheetEmail(row) === email);
+function sheetUserId(row: SheetRow) {
+  return normalizeUserId(row.cells.userId ?? "");
+}
+
+function rowsFor(rows: SheetRow[], userId: string) {
+  return rows.filter((row) => sheetUserId(row) === userId);
 }
 
 function dated(value: string) {
@@ -2016,8 +2044,9 @@ export async function importCustomers(formData: FormData) {
       session.providerId,
     ).map((discount) => [discount.name.toLowerCase(), discount]),
   );
-  const accountEmails = new Set(parsed.accounts.map((row) => sheetEmail(row)).filter(Boolean));
+  const accountIds = new Set(parsed.accounts.map((row) => sheetUserId(row)).filter(Boolean));
   const seen = new Set<string>();
+  const seenEmails = new Set<string>();
   let slots = usage.trial.active ? Number.POSITIVE_INFINITY : usage.overflowSlots;
   const issues: { line: number; message: string }[] = [];
   let imported = 0;
@@ -2029,6 +2058,7 @@ export async function importCustomers(formData: FormData) {
 
   type DeskCustomer = {
     customerId: number;
+    email: string;
     planId: number;
     planCycle: string;
     billCycle: string;
@@ -2036,27 +2066,27 @@ export async function importCustomers(formData: FormData) {
     renewal: string;
   };
 
-  function findOnDesk(email: string): DeskCustomer | "other" | null {
+  function findOnDesk(userId: string): DeskCustomer | null {
     const row = one<{
-      provider_id: number;
-      role: string;
-      customer_id: number | null;
-      plan_id: number | null;
+      email: string;
+      customer_id: number;
+      plan_id: number;
       plan_cycle: string | null;
       bill_cycle: string | null;
       installation_date: string | null;
       renew_date: string | null;
     }>(
-      `SELECT u.provider_id, u.role, c.id AS customer_id, c.plan_id, c.plan_cycle, c.bill_cycle, c.installation_date, c.renew_date
-       FROM users u
-       LEFT JOIN customers c ON c.user_id = u.id
-       WHERE lower(u.email) = ?`,
-      email,
+      `SELECT lower(u.email) AS email, c.id AS customer_id, c.plan_id, c.plan_cycle, c.bill_cycle, c.installation_date, c.renew_date
+       FROM customers c
+       JOIN users u ON u.id = c.user_id
+       WHERE u.provider_id = ? AND u.role = 'customer' AND lower(c.user_code) = ?`,
+      session.providerId,
+      userId,
     );
     if (!row) return null;
-    if (row.provider_id !== session.providerId || row.role !== "customer" || !row.customer_id || !row.plan_id) return "other";
     return {
       customerId: row.customer_id,
+      email: row.email,
       planId: row.plan_id,
       planCycle: row.plan_cycle || row.bill_cycle || "monthly",
       billCycle: row.bill_cycle || "monthly",
@@ -2074,38 +2104,34 @@ export async function importCustomers(formData: FormData) {
     ] as const;
     for (const [label, rows] of loose) {
       for (const row of rows) {
-        const email = sheetEmail(row);
-        if (!email) {
-          issues.push({ line: row.line, message: `${label}, row ${row.line}: Add the account email.` });
+        const userId = sheetUserId(row);
+        if (!userId) {
+          issues.push({ line: row.line, message: `${label}, row ${row.line}: Add the subscriber's user_id.` });
           continue;
         }
-        if (!accountEmails.has(email)) {
-          const found = findOnDesk(email);
-          if (found && found !== "other") continue;
+        if (!accountIds.has(userId) && !findOnDesk(userId)) {
           issues.push({
             line: row.line,
-            message: found === "other"
-              ? `${label}, row ${row.line}: That email is already used.`
-              : `${label}, row ${row.line}: ${email} is not on this desk. Add an Account row to create the subscriber.`,
+            message: `${label}, row ${row.line}: ${userId} is not on this desk. Add an Account row with this user_id to create the subscriber.`,
           });
         }
       }
     }
 
     const jobs = [...parsed.accounts];
-    const queued = new Set(accountEmails);
+    const queued = new Set(accountIds);
     for (const rows of [parsed.plans, parsed.charges, parsed.discounts]) {
       for (const child of rows) {
-        const childEmail = sheetEmail(child);
-        if (!childEmail || queued.has(childEmail)) continue;
-        const onDesk = findOnDesk(childEmail);
-        if (!onDesk || onDesk === "other") continue;
-        queued.add(childEmail);
-        jobs.push({ line: 0, cells: { email: childEmail } });
+        const childId = sheetUserId(child);
+        if (!childId || queued.has(childId)) continue;
+        if (!findOnDesk(childId)) continue;
+        queued.add(childId);
+        jobs.push({ line: 0, cells: { userId: childId } });
       }
     }
 
     for (const row of jobs) {
+      const userId = sheetUserId(row);
       const email = sheetEmail(row);
       const name = (row.cells.name ?? "").trim();
       const mobile = (row.cells.mobile ?? "").replace(/\s+/g, "");
@@ -2121,17 +2147,25 @@ export async function importCustomers(formData: FormData) {
       const invoiceTax = parseChargeTax(row.cells.invoiceTax ?? "");
       const accountInstalled = dated(row.cells.installation ?? "");
       const accountRenewal = dated(row.cells.renewal ?? "");
-      const planRows = rowsFor(parsed.plans, email);
-      const chargeRows = rowsFor(parsed.charges, email);
-      const discountRows = rowsFor(parsed.discounts, email);
-      const found = email ? findOnDesk(email) : null;
-      const existing = found && found !== "other" ? found : null;
+      const planRows = rowsFor(parsed.plans, userId);
+      const chargeRows = rowsFor(parsed.charges, userId);
+      const discountRows = rowsFor(parsed.discounts, userId);
+      const found = userId && isValidUserId(userId) ? findOnDesk(userId) : null;
+      const sameAccount = Boolean(found && (row.line === 0 || !email || found.email === email));
+      const existing = sameAccount ? found : null;
       const problems: { line: number; message: string }[] = [];
       const fail = (line: number, message: string) => problems.push({ line, message });
 
-      if (seen.has(email)) fail(row.line, `Account, row ${row.line}: That email is already on this file.`);
-      else if (found === "other") fail(row.line, `Account, row ${row.line}: That email is already used.`);
-      if (!existing && found !== "other" && !seen.has(email)) {
+      if (!userId) fail(row.line, `Account, row ${row.line}: user_id is missing. Use one such as ${suggestUserId(session.providerId, name || "user")}.`);
+      else if (!isValidUserId(userId)) fail(row.line, `Account, row ${row.line}: user_id ${userId} is not valid. ${USER_ID_RULE}`);
+      else if (seen.has(userId)) fail(row.line, `Account, row ${row.line}: user_id ${userId} is already on this file.`);
+      else if (found && !sameAccount) {
+        fail(row.line, `Account, row ${row.line}: user_id ${userId} is already used by another subscriber. Try ${suggestUserId(session.providerId, userId)}.`);
+      } else if (!existing) {
+        if (seenEmails.has(email)) fail(row.line, `Account, row ${row.line}: That email is already on this file.`);
+        else if (email && one("SELECT id FROM users WHERE lower(email) = ?", email)) fail(row.line, `Account, row ${row.line}: That email is already used.`);
+      }
+      if (!existing && problems.length === 0) {
         if (name.length < 2) fail(row.line, `Account, row ${row.line}: Name is missing.`);
         if (!/^\S+@\S+\.\S+$/.test(email)) fail(row.line, `Account, row ${row.line}: Email is not valid.`);
         if (!/^[6-9]\d{9}$/.test(mobile)) fail(row.line, `Account, row ${row.line}: Mobile must be a 10-digit number.`);
@@ -2144,7 +2178,7 @@ export async function importCustomers(formData: FormData) {
         if (!invoiceTax.ok) fail(row.line, `Account, row ${row.line}: Invoice tax is a percent such as 18, or blank when tax is already included.`);
         if (accountInstalled === "invalid" || accountRenewal === "invalid") fail(row.line, `Account, row ${row.line}: Dates must be YYYY-MM-DD or DD/MM/YYYY.`);
         if (notes.length > 500) fail(row.line, `Account, row ${row.line}: Keep notes under 500 characters.`);
-        if (planRows.length === 0) fail(row.line, `Account, row ${row.line}: Add ${email || "this email"} on the Internet plan tab. The plan must already be in the catalogue.`);
+        if (planRows.length === 0) fail(row.line, `Account, row ${row.line}: Add ${userId} on the Internet plan tab. The plan must already be in the catalogue.`);
       }
 
       const preparedPlans: { planId: number; cycle: string; amount: number; taxIncluded: boolean; taxPercent: number; activation: string; renewal: string }[] = [];
@@ -2235,7 +2269,7 @@ export async function importCustomers(formData: FormData) {
       }
       if (problems.length > 0) {
         issues.push(...problems);
-        if (email) seen.add(email);
+        if (userId) seen.add(userId);
         continue;
       }
 
@@ -2296,7 +2330,7 @@ export async function importCustomers(formData: FormData) {
           );
           heldDiscounts.add(discount.name.toLowerCase());
         }
-        seen.add(email);
+        seen.add(userId);
         updated += 1;
         continue;
       }
@@ -2314,10 +2348,11 @@ export async function importCustomers(formData: FormData) {
       );
       const customer = run(
         `INSERT INTO customers
-          (user_id, mobile, address, city, pincode, status, plan_id, renew_date, installation_date, notes, area, bill_cycle, reminders, account_category, disconnect_unpaid,
+          (user_id, user_code, mobile, address, city, pincode, status, plan_id, renew_date, installation_date, notes, area, bill_cycle, reminders, account_category, disconnect_unpaid,
            plan_frequency, plan_tax_included, plan_tax_percent, invoice_tax_included, invoice_tax_percent, plan_amount, plan_cycle, plan_label)
-         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'recurring', ?, ?, ?, ?, ?, ?, '')`,
+         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'recurring', ?, ?, ?, ?, ?, ?, '')`,
         Number(user.lastInsertRowid),
+        userId,
         mobile,
         address,
         city,
@@ -2388,7 +2423,8 @@ export async function importCustomers(formData: FormData) {
       }
       postOnboardingMessage(Number(customer.lastInsertRowid), session.providerId);
       welcomes.push({ email, password });
-      seen.add(email);
+      seen.add(userId);
+      seenEmails.add(email);
       imported += 1;
       slots -= 1;
     }
@@ -2465,7 +2501,8 @@ export async function importPayments(formData: FormData) {
   db.exec("BEGIN");
   try {
     for (const row of parsed.rows) {
-      const email = (row.cells.email ?? "").trim().toLowerCase();
+      const userId = sheetUserId(row);
+      const email = userId ? "" : (row.cells.email ?? "").trim().toLowerCase();
       const mobile = phoneDigits(row.cells.mobile ?? "");
       const name = (row.cells.name ?? "").trim();
       const amount = wholeUnits(row.cells.amount ?? "");
@@ -2474,8 +2511,8 @@ export async function importPayments(formData: FormData) {
       const transactionId = (row.cells.transactionId ?? "").trim();
       const fail = (message: string) => issues.push({ line: row.line, message: `Payments, row ${row.line}: ${message}` });
 
-      if (!email && !mobile) {
-        fail("Add the subscriber email or mobile.");
+      if (!userId && !email && !mobile) {
+        fail("Add the subscriber's user_id, or the mobile.");
         continue;
       }
       if (email && !/^\S+@\S+\.\S+$/.test(email)) {
@@ -2511,7 +2548,27 @@ export async function importPayments(formData: FormData) {
       let customerId = 0;
       let customerName = "";
       let customerMobile = "";
-      if (email) {
+      if (userId) {
+        const byId = one<{ id: number; name: string; mobile: string }>(
+          `SELECT c.id, u.name, c.mobile
+           FROM customers c
+           JOIN users u ON u.id = c.user_id
+           WHERE u.provider_id = ? AND u.role = 'customer' AND lower(c.user_code) = ?`,
+          session.providerId,
+          userId,
+        );
+        if (!byId) {
+          fail(`No subscriber with user_id ${userId} is on this desk.`);
+          continue;
+        }
+        customerId = byId.id;
+        customerName = byId.name;
+        customerMobile = byId.mobile;
+        if (mobile && phoneDigits(customerMobile) !== mobile) {
+          fail("That mobile does not match this subscriber.");
+          continue;
+        }
+      } else if (email) {
         if (!match || match.provider_id !== session.providerId || match.role !== "customer" || !match.id) {
           fail("No subscriber with that email is on this desk.");
           continue;
@@ -2537,7 +2594,7 @@ export async function importPayments(formData: FormData) {
           continue;
         }
         if (found.length > 1) {
-          fail("More than one subscriber uses that mobile. Add the email.");
+          fail("More than one subscriber uses that mobile. Add the user_id.");
           continue;
         }
         customerId = found[0].id;

@@ -6,6 +6,7 @@ import { DEMO_ADMIN, DEMO_OPERATOR } from "@/lib/demo";
 import { addDays, addMonths, nowStamp, todayISO } from "@/lib/format";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { needsSealing, open, seal } from "@/lib/secret-box";
+import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
 const SCHEMA = 10;
@@ -1004,6 +1005,53 @@ function seedDemoComplaints(db: DatabaseSync) {
   }
 }
 
+/** Gives every subscriber without a user_id one, unique on its desk, such as amehta1. */
+let userCodesFilled = false;
+
+function backfillUserCodes(db: DatabaseSync) {
+  if (userCodesFilled) return;
+  userCodesFilled = true;
+  const blank = db
+    .prepare(
+      `SELECT c.id, u.name, u.provider_id FROM customers c JOIN users u ON u.id = c.user_id
+       WHERE c.user_code = '' ORDER BY c.id`,
+    )
+    .all() as { id: number; name: string; provider_id: number | null }[];
+  if (blank.length === 0) return;
+  const takenByDesk = new Map<number, Set<string>>();
+  const takenFor = (providerId: number) => {
+    let taken = takenByDesk.get(providerId);
+    if (!taken) {
+      taken = new Set(
+        (
+          db
+            .prepare(
+              `SELECT lower(c.user_code) AS code FROM customers c JOIN users u ON u.id = c.user_id
+               WHERE u.provider_id = ? AND c.user_code <> ''`,
+            )
+            .all(providerId) as { code: string }[]
+        ).map((row) => row.code),
+      );
+      takenByDesk.set(providerId, taken);
+    }
+    return taken;
+  };
+  const update = db.prepare("UPDATE customers SET user_code = ? WHERE id = ?");
+  db.exec("BEGIN");
+  try {
+    for (const row of blank) {
+      const taken = takenFor(row.provider_id ?? 0);
+      const code = nextFreeUserId(userIdBase(row.name), taken);
+      taken.add(code);
+      update.run(code, row.id);
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 function ensureCustomerTaxColumns(db: DatabaseSync) {
   const columns = columnNames(db, "customers");
   if (columns.size === 0) return;
@@ -1023,10 +1071,12 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
     ["promise_on", "TEXT NOT NULL DEFAULT ''"],
     ["promise_was_down", "INTEGER NOT NULL DEFAULT 0"],
     ["offers_opt_out", "INTEGER NOT NULL DEFAULT 0"],
+    ["user_code", "TEXT NOT NULL DEFAULT ''"],
   ];
   for (const [name, definition] of adds) {
     if (!columns.has(name)) db.exec(`ALTER TABLE customers ADD COLUMN ${name} ${definition}`);
   }
+  backfillUserCodes(db);
   if (!columnNames(db, "plans").has("listed")) {
     db.exec("ALTER TABLE plans ADD COLUMN listed INTEGER NOT NULL DEFAULT 1");
   }
