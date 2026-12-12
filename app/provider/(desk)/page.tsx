@@ -100,15 +100,22 @@ export default async function AdminHome({
             {session.isOwner ? ` Booked monthly revenue is ${formatInr(stats.booked)}.` : ""}
           </p>
         </div>
-        {plans.length === 0 ? (
-          <Link className="btn primary" href="/provider/plans">
-            Import plans
-          </Link>
-        ) : (
-          <Link className="btn primary" href="/provider/subscriber/new">
-            Add subscriber
-          </Link>
-        )}
+        <div className="demo-row">
+          {plans.length === 0 ? (
+            <Link className="btn primary" href="/provider/plans">
+              Import plans
+            </Link>
+          ) : (
+            <>
+              <Link className="btn primary" href="/provider/import">
+                Import subscribers
+              </Link>
+              <Link className="btn" href="/provider/subscriber/new">
+                Add subscriber
+              </Link>
+            </>
+          )}
+        </div>
       </header>
       <Banner error={query.error} notice={query.notice} />
       {plans.length === 0 ? (

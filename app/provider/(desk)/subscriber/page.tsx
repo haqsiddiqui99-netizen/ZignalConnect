@@ -50,7 +50,7 @@ export default async function CustomersPage({
           </p>
         </div>
         <div className="demo-row">
-          <Link className="btn" href="/provider/import">
+          <Link className="btn primary" href="/provider/import">
             Import subscribers
           </Link>
           <Link className="btn" href="/provider/payments">

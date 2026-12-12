@@ -5,7 +5,8 @@ import { usePathname } from "next/navigation";
 
 const items: { href: string; label: string; exact?: boolean; also?: string[] }[] = [
   { href: "/provider", label: "Overview", exact: true },
-  { href: "/provider/subscriber", label: "Subscribers", also: ["/provider/import", "/provider/payments"] },
+  { href: "/provider/subscriber", label: "Subscribers", also: ["/provider/payments"] },
+  { href: "/provider/import", label: "Import subscribers" },
   { href: "/provider/plans", label: "Catalogue" },
   { href: "/provider/offers", label: "Offers" },
   { href: "/provider/revenue", label: "Revenue" },
