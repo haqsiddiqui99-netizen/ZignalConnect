@@ -63,7 +63,7 @@ import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { blankChargeAmount, invoiceFor, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { paymentSource, readPaymentWorkbook } from "@/lib/payment-book";
-import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listCustomerCharges, listOpenDesks, listCustomerDiscounts, listCustomerExtraPlans, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken } from "@/lib/queries";
+import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listCustomerCharges, listOpenDesks, listCustomerDiscounts, listCustomerExtraPlans, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
 import { isValidUserId, normalizeUserId, USER_ID_RULE } from "@/lib/user-id";
 import { SUPPORT_STATUSES, supportIsFinished } from "@/lib/support";
 
@@ -1390,6 +1390,7 @@ export async function savePlan(formData: FormData) {
   const price = Number(formData.get("price"));
   const dataCap = readText(formData, "data_cap") || "Unlimited";
   const description = readText(formData, "description");
+  let code = (readText(formData, "code") || "").toUpperCase();
 
   if (name.length < 2) go("/provider/plans", { error: "Enter a plan name." });
   if (!Number.isInteger(speed) || speed <= 0) go("/provider/plans", { error: "Enter the speed in Mbps." });
@@ -1404,29 +1405,40 @@ export async function savePlan(formData: FormData) {
   );
   if (clash) go("/provider/plans", { error: "A plan with that name already exists." });
 
+  if (!code) {
+    code = nextFreeCatalogueCode(session.providerId, "RC");
+  } else if (!/^RC\d{3,}$/.test(code)) {
+    go("/provider/plans", { error: `Code ${code} is invalid. Plans must start with RC and have at least 3 digits, like RC001.` });
+  } else if (codeTaken(session.providerId, code, "plans", id)) {
+    const suggestion = nextFreeCatalogueCode(session.providerId, "RC");
+    go("/provider/plans", { error: `Code ${code} is already in use. Try ${suggestion}.` });
+  }
+
   if (id) {
     if (!one("SELECT id FROM plans WHERE id = ? AND provider_id = ?", id, session.providerId)) {
       go("/provider/plans", { error: "That plan was not found." });
     }
     run(
-      "UPDATE plans SET name = ?, speed_mbps = ?, price = ?, data_cap = ?, description = ? WHERE id = ? AND provider_id = ?",
+      "UPDATE plans SET name = ?, speed_mbps = ?, price = ?, data_cap = ?, description = ?, code = ? WHERE id = ? AND provider_id = ?",
       name,
       speed,
       price,
       dataCap,
       description,
+      code,
       id,
       session.providerId,
     );
   } else {
     run(
-      "INSERT INTO plans (provider_id, name, speed_mbps, price, data_cap, description) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO plans (provider_id, name, speed_mbps, price, data_cap, description, code) VALUES (?, ?, ?, ?, ?, ?, ?)",
       session.providerId,
       name,
       speed,
       price,
       dataCap,
       description,
+      code,
     );
   }
 
@@ -2807,6 +2819,7 @@ export async function saveChargeCatalogue(formData: FormData) {
   const kind = CHARGE_KIND_IMPORT[readText(formData, "kind").toLowerCase()];
   const amount = Number(formData.get("amount"));
   const tax = readBillTax(String(formData.get("tax") ?? "included"), String(formData.get("tax_percent") ?? ""));
+  let code = (readText(formData, "code") || "").toUpperCase();
   if (name.length < 2 || name.length > 40) go("/provider/plans", { ...back, error: "Name the one-time charge in a few words." });
   if (!kind) go("/provider/plans", { ...back, error: "Choose Router, Installation, Service, or Other." });
   if (!Number.isInteger(amount) || amount <= 0) go("/provider/plans", { ...back, error: "Enter the amount in whole rupees." });
@@ -2818,29 +2831,39 @@ export async function saveChargeCatalogue(formData: FormData) {
     id,
   );
   if (clash) go("/provider/plans", { ...back, error: "A one-time charge with that name already exists." });
+  if (!code) {
+    code = nextFreeCatalogueCode(session.providerId, "NRC");
+  } else if (!/^NRC\d{3,}$/.test(code)) {
+    go("/provider/plans", { ...back, error: `Code ${code} is invalid. One-time charges must start with NRC and have at least 3 digits, like NRC001.` });
+  } else if (codeTaken(session.providerId, code, "charge_catalogue", id)) {
+    const suggestion = nextFreeCatalogueCode(session.providerId, "NRC");
+    go("/provider/plans", { ...back, error: `Code ${code} is already in use. Try ${suggestion}.` });
+  }
   if (id) {
     if (!one("SELECT id FROM charge_catalogue WHERE id = ? AND provider_id = ?", id, session.providerId)) {
       go("/provider/plans", { tab: "charge", error: "That one-time charge was not found." });
     }
     run(
-      "UPDATE charge_catalogue SET name = ?, kind = ?, amount = ?, tax_included = ?, tax_percent = ? WHERE id = ? AND provider_id = ?",
+      "UPDATE charge_catalogue SET name = ?, kind = ?, amount = ?, tax_included = ?, tax_percent = ?, code = ? WHERE id = ? AND provider_id = ?",
       name,
       kind,
       amount,
       tax.taxIncluded ? 1 : 0,
       tax.taxPercent,
+      code,
       id,
       session.providerId,
     );
   } else {
     run(
-      "INSERT INTO charge_catalogue (provider_id, name, kind, amount, tax_included, tax_percent) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO charge_catalogue (provider_id, name, kind, amount, tax_included, tax_percent, code) VALUES (?, ?, ?, ?, ?, ?, ?)",
       session.providerId,
       name,
       kind,
       amount,
       tax.taxIncluded ? 1 : 0,
       tax.taxPercent,
+      code,
     );
   }
   refresh();
@@ -2857,6 +2880,7 @@ export async function saveDiscountCatalogue(formData: FormData) {
   const frequency = oneTime ? "once" : readText(formData, "frequency");
   const mode = readText(formData, "mode");
   const value = Number(formData.get("value"));
+  let code = (readText(formData, "code") || "").toUpperCase();
   const planId = applies.startsWith("plan:") ? Number(applies.slice(5)) : 0;
   if (name.length < 2 || name.length > 40) go("/provider/plans", { ...back, error: "Name the promo or discount in a few words." });
   if (planId) {
@@ -2880,29 +2904,39 @@ export async function saveDiscountCatalogue(formData: FormData) {
     id,
   );
   if (clash) go("/provider/plans", { ...back, error: "A promo or discount with that name already exists." });
+  if (!code) {
+    code = nextFreeCatalogueCode(session.providerId, "DSC");
+  } else if (!/^DSC\d{3,}$/.test(code)) {
+    go("/provider/plans", { ...back, error: `Code ${code} is invalid. Discounts must start with DSC and have at least 3 digits, like DSC001.` });
+  } else if (codeTaken(session.providerId, code, "discount_catalogue", id)) {
+    const suggestion = nextFreeCatalogueCode(session.providerId, "DSC");
+    go("/provider/plans", { ...back, error: `Code ${code} is already in use. Try ${suggestion}.` });
+  }
   if (id) {
     if (!one("SELECT id FROM discount_catalogue WHERE id = ? AND provider_id = ?", id, session.providerId)) {
       go("/provider/plans", { tab: "discount", error: "That promo or discount was not found." });
     }
     run(
-      "UPDATE discount_catalogue SET name = ?, applies_to = ?, frequency = ?, mode = ?, value = ? WHERE id = ? AND provider_id = ?",
+      "UPDATE discount_catalogue SET name = ?, applies_to = ?, frequency = ?, mode = ?, value = ?, code = ? WHERE id = ? AND provider_id = ?",
       name,
       applies,
       frequency,
       mode,
       value,
+      code,
       id,
       session.providerId,
     );
   } else {
     run(
-      "INSERT INTO discount_catalogue (provider_id, name, applies_to, frequency, mode, value) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO discount_catalogue (provider_id, name, applies_to, frequency, mode, value, code) VALUES (?, ?, ?, ?, ?, ?, ?)",
       session.providerId,
       name,
       applies,
       frequency,
       mode,
       value,
+      code,
     );
   }
   refresh();
@@ -2997,24 +3031,34 @@ export async function importCatalogue(formData: FormData) {
       const name = row.cells.name.trim();
       const speed = wholeUnits(row.cells.speed);
       const price = wholeUnits(row.cells.price);
+      let code = (row.cells.code ?? "").trim().toUpperCase();
       let message = "";
       if (name.length < 2) message = "Name is missing.";
       else if (planNames.has(name.toLowerCase())) message = "A plan with that name already exists.";
       else if (!speed) message = "Speed must be a whole number of Mbps.";
       else if (!price) message = "Price must be a whole number of rupees.";
       else if ((row.cells.description ?? "").trim().length < 8) message = "Add a short description of who the plan is for.";
+      if (!code) {
+        code = nextFreeCatalogueCode(session.providerId, "RC");
+      } else if (!/^RC\d{3,}$/.test(code)) {
+        message = `Code ${code} is invalid. Plans must start with RC and have at least 3 digits, like RC001.`;
+      } else if (codeTaken(session.providerId, code, "plans")) {
+        const suggestion = nextFreeCatalogueCode(session.providerId, "RC");
+        message = `Code ${code} is already in use. Try ${suggestion}.`;
+      }
       if (message) {
         issues.push({ line: row.line, message: `Internet Plan, row ${row.line}: ${message}` });
         continue;
       }
       const inserted = run(
-        "INSERT INTO plans (provider_id, name, speed_mbps, price, data_cap, description) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO plans (provider_id, name, speed_mbps, price, data_cap, description, code) VALUES (?, ?, ?, ?, ?, ?, ?)",
         session.providerId,
         name,
         speed,
         price,
         (row.cells.data ?? "").trim() || "Unlimited",
         row.cells.description.trim(),
+        code,
       );
       planNames.add(name.toLowerCase());
       planIds.set(name.toLowerCase(), Number(inserted.lastInsertRowid));
@@ -3025,24 +3069,34 @@ export async function importCatalogue(formData: FormData) {
       const kind = CHARGE_KIND_IMPORT[row.cells.type.trim().toLowerCase()];
       const amount = wholeUnits(row.cells.amount);
       const tax = parseChargeTax(row.cells.tax ?? "");
+      let code = (row.cells.code ?? "").trim().toUpperCase();
       let message = "";
       if (name.length < 2 || name.length > 40) message = "Name the one-time charge in a few words.";
       else if (chargeNames.has(name.toLowerCase())) message = "A one-time charge with that name already exists.";
       else if (!kind) message = "Type must be router, installation, service, or other.";
       else if (!amount) message = "Amount must be a whole number of rupees.";
       else if (!tax.ok) message = "Tax is a percent such as 18, or blank when the amount already includes tax.";
+      if (!code) {
+        code = nextFreeCatalogueCode(session.providerId, "NRC");
+      } else if (!/^NRC\d{3,}$/.test(code)) {
+        message = `Code ${code} is invalid. One-time charges must start with NRC and have at least 3 digits, like NRC001.`;
+      } else if (codeTaken(session.providerId, code, "charge_catalogue")) {
+        const suggestion = nextFreeCatalogueCode(session.providerId, "NRC");
+        message = `Code ${code} is already in use. Try ${suggestion}.`;
+      }
       if (message) {
         issues.push({ line: row.line, message: `One-time charge, row ${row.line}: ${message}` });
         continue;
       }
       run(
-        "INSERT INTO charge_catalogue (provider_id, name, kind, amount, tax_included, tax_percent) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO charge_catalogue (provider_id, name, kind, amount, tax_included, tax_percent, code) VALUES (?, ?, ?, ?, ?, ?, ?)",
         session.providerId,
         name,
         kind,
         amount,
         tax.ok && !tax.taxIncluded ? 0 : 1,
         tax.ok ? tax.taxPercent : 0,
+        code,
       );
       chargeNames.add(name.toLowerCase());
       imported += 1;
@@ -3053,6 +3107,7 @@ export async function importCatalogue(formData: FormData) {
       const timing = applies ? discountTimingFromImport(row.cells.frequency ?? "", applies) : "invalid";
       const mode = discountModeFromImport(row.cells.mode);
       const value = wholeUnits(String(row.cells.value).replace(/%/g, ""));
+      let code = (row.cells.code ?? "").trim().toUpperCase();
       let message = "";
       if (name.length < 2 || name.length > 40) message = "Name the promo or discount in a few words.";
       else if (discountNames.has(name.toLowerCase())) message = "A promo or discount with that name already exists.";
@@ -3060,18 +3115,27 @@ export async function importCatalogue(formData: FormData) {
       else if (timing === "invalid") message = "Frequency is one time, or always with the internet plan. A one-time charge can only take a one-time discount.";
       else if (!mode) message = "Mode is amount or percent.";
       else if (!value || (mode === "percent" && value > 100)) message = "Value is a whole number of rupees, or a percent up to 100.";
+      if (!code) {
+        code = nextFreeCatalogueCode(session.providerId, "DSC");
+      } else if (!/^DSC\d{3,}$/.test(code)) {
+        message = `Code ${code} is invalid. Discounts must start with DSC and have at least 3 digits, like DSC001.`;
+      } else if (codeTaken(session.providerId, code, "discount_catalogue")) {
+        const suggestion = nextFreeCatalogueCode(session.providerId, "DSC");
+        message = `Code ${code} is already in use. Try ${suggestion}.`;
+      }
       if (message) {
         issues.push({ line: row.line, message: `Promo & Discounts, row ${row.line}: ${message}` });
         continue;
       }
       run(
-        "INSERT INTO discount_catalogue (provider_id, name, applies_to, frequency, mode, value) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO discount_catalogue (provider_id, name, applies_to, frequency, mode, value, code) VALUES (?, ?, ?, ?, ?, ?, ?)",
         session.providerId,
         name,
         applies,
         timing,
         mode,
         value,
+        code,
       );
       discountNames.add(name.toLowerCase());
       imported += 1;

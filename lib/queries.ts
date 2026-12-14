@@ -15,6 +15,7 @@ export type Plan = {
   price: number;
   data_cap: string;
   description: string;
+  code: string;
   subscribers: number;
 };
 
@@ -405,6 +406,7 @@ export type ChargeCatalogueItem = {
   amount: number;
   tax_included: number;
   tax_percent: number;
+  code: string;
 };
 
 export type DiscountCatalogueItem = {
@@ -414,18 +416,19 @@ export type DiscountCatalogueItem = {
   frequency: string;
   mode: string;
   value: number;
+  code: string;
 };
 
 export function listChargeCatalogue(providerId: number) {
   return many<ChargeCatalogueItem>(
-    "SELECT id, name, kind, amount, tax_included, tax_percent FROM charge_catalogue WHERE provider_id = ? ORDER BY name",
+    "SELECT id, name, kind, amount, tax_included, tax_percent, code FROM charge_catalogue WHERE provider_id = ? ORDER BY name",
     providerId,
   );
 }
 
 export function listDiscountCatalogue(providerId: number) {
   return many<DiscountCatalogueItem>(
-    "SELECT id, name, applies_to, frequency, mode, value FROM discount_catalogue WHERE provider_id = ? ORDER BY name",
+    "SELECT id, name, applies_to, frequency, mode, value, code FROM discount_catalogue WHERE provider_id = ? ORDER BY name",
     providerId,
   );
 }
@@ -517,12 +520,41 @@ export function findCataloguePromo(providerId: number, code: string) {
 
 export function listPlans(providerId: number) {
   return many<Plan>(
-    `SELECT p.*, (SELECT COUNT(*) FROM customers c WHERE c.plan_id = p.id) AS subscribers
+    `SELECT p.id, p.name, p.speed_mbps, p.price, p.data_cap, p.description, p.code, (SELECT COUNT(*) FROM customers c WHERE c.plan_id = p.id) AS subscribers
      FROM plans p
      WHERE p.provider_id = ? AND p.listed = 1
      ORDER BY p.speed_mbps`,
     providerId,
   );
+}
+
+/** Check if a code is already taken for this ISP. */
+export function codeTaken(providerId: number, code: string, table: "plans" | "charge_catalogue" | "discount_catalogue", exceptId = 0) {
+  return Boolean(
+    one<{ id: number }>(
+      `SELECT id FROM ${table} WHERE provider_id = ? AND code = ? AND id <> ?`,
+      providerId,
+      code,
+      exceptId,
+    ),
+  );
+}
+
+/** The next free code for a category on this ISP. */
+export function nextFreeCatalogueCode(providerId: number, category: "RC" | "NRC" | "DSC") {
+  const table = category === "RC" ? "plans" : category === "NRC" ? "charge_catalogue" : "discount_catalogue";
+  const taken = new Set<number>();
+  const rows = many<{ code: string }>(
+    `SELECT code FROM ${table} WHERE provider_id = ? AND code <> ''`,
+    providerId,
+  );
+  for (const row of rows) {
+    const match = row.code.match(/^(?:RC|NRC|DSC)(\d+)$/);
+    if (match) taken.add(Number(match[1]));
+  }
+  for (let n = 1; ; n += 1) {
+    if (!taken.has(n)) return `${category}${String(n).padStart(3, "0")}`;
+  }
 }
 
 export function subscriberStatusCounts(providerId: number) {

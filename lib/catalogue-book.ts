@@ -2,7 +2,13 @@ import ExcelJS from "exceljs";
 
 export type SheetRow = { line: number; cells: Record<string, string> };
 
+const CODE_HEADERS: Record<string, string> = {
+  code: "code",
+  "catalogue code": "code",
+};
+
 const PLAN_HEADERS: Record<string, string> = {
+  ...CODE_HEADERS,
   name: "name",
   "plan name": "name",
   speed: "speed",
@@ -14,6 +20,7 @@ const PLAN_HEADERS: Record<string, string> = {
 };
 
 const CHARGE_HEADERS: Record<string, string> = {
+  ...CODE_HEADERS,
   name: "name",
   "charge name": "name",
   type: "type",
@@ -26,6 +33,7 @@ const CHARGE_HEADERS: Record<string, string> = {
 };
 
 const DISCOUNT_HEADERS: Record<string, string> = {
+  ...CODE_HEADERS,
   name: "name",
   "discount name": "name",
   applies: "applies",
@@ -113,14 +121,14 @@ export async function readCatalogueWorkbook(bytes: Buffer): Promise<
 export async function catalogueWorkbook() {
   const workbook = new ExcelJS.Workbook();
   const plans = workbook.addWorksheet("Internet Plan");
-  plans.addRow(["name", "speed", "price", "data", "description"]);
-  plans.addRow(["Home 200", 200, 799, "Unlimited", "A mid-speed line for a small household."]);
+  plans.addRow(["code", "name", "speed", "price", "data", "description"]);
+  plans.addRow(["RC001", "Home 200", 200, 799, "Unlimited", "A mid-speed line for a small household."]);
   const charges = workbook.addWorksheet("One-time charge");
-  charges.addRow(["name", "type", "amount", "tax"]);
-  charges.addRow(["ONU router", "router", 1500, ""]);
+  charges.addRow(["code", "name", "type", "amount", "tax"]);
+  charges.addRow(["NRC001", "ONU router", "router", 1500, ""]);
   const discounts = workbook.addWorksheet("Promo & Discounts");
-  discounts.addRow(["name", "applies", "frequency", "mode", "value"]);
-  discounts.addRow(["Install waiver", "installation", "once", "amount", 500]);
+  discounts.addRow(["code", "name", "applies", "frequency", "mode", "value"]);
+  discounts.addRow(["DSC001", "Install waiver", "installation", "once", "amount", 500]);
   const buffer = await workbook.xlsx.writeBuffer();
   return Buffer.from(buffer);
 }

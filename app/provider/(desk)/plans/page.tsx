@@ -88,6 +88,10 @@ export default async function PlansPage({
                   <span>Name</span>
                   <input name="name" required defaultValue={editingPlan?.name ?? ""} placeholder="Home 200" />
                 </label>
+                <label className="field">
+                  <span>Code</span>
+                  <input name="code" defaultValue={editingPlan?.code ?? ""} placeholder="RC001 (auto-generated if blank)" maxLength={6} />
+                </label>
                 <div className="row-2">
                   <label className="field">
                     <span>Speed (Mbps)</span>
@@ -123,6 +127,10 @@ export default async function PlansPage({
                 <label className="field">
                   <span>Name</span>
                   <input name="name" required maxLength={40} defaultValue={editingCharge?.name ?? ""} placeholder="ONU router" />
+                </label>
+                <label className="field">
+                  <span>Code</span>
+                  <input name="code" defaultValue={editingCharge?.code ?? ""} placeholder="NRC001 (auto-generated if blank)" maxLength={6} />
                 </label>
                 <div className="row-2">
                   <label className="field">
@@ -160,6 +168,10 @@ export default async function PlansPage({
                   <span>Name</span>
                   <input name="name" required maxLength={40} defaultValue={editingDiscount?.name ?? ""} placeholder="Install waiver" />
                 </label>
+                <label className="field">
+                  <span>Code</span>
+                  <input name="code" defaultValue={editingDiscount?.code ?? ""} placeholder="DSC001 (auto-generated if blank)" maxLength={6} />
+                </label>
                 <div className="row-2">
                   <DiscountAppliesFields
                     plans={plans.map((plan) => ({ id: plan.id, name: plan.name, speed_mbps: plan.speed_mbps, price: plan.price }))}
@@ -190,7 +202,7 @@ export default async function PlansPage({
         <article className="card">
           <h2>Import catalogue</h2>
           <p className="fine">
-            The template is one spreadsheet with three tabs: Internet Plan, One-time charge, and Promo &amp; Discounts. Fill any of them and upload the file. A name that already exists is skipped.
+            The template is one spreadsheet with three tabs: Internet Plan, One-time charge, and Promo &amp; Discounts. Each item has an optional code (RC001, NRC001, DSC001): if you leave it blank, we auto-generate it; if you provide one, we check it's not already used. Fill any tabs and upload the file. A name that already exists is skipped.
           </p>
           <form action={importCatalogue} className="stack">
             <input type="hidden" name="tab" value={tab} />
@@ -250,6 +262,7 @@ export default async function PlansPage({
               <table>
                 <thead>
                   <tr>
+                    <th>Code</th>
                     <th>Name</th>
                     <th>Speed</th>
                     <th className="num">Monthly</th>
@@ -262,6 +275,7 @@ export default async function PlansPage({
                 <tbody>
                   {plans.map((plan) => (
                     <tr key={plan.id}>
+                      <td><code>{plan.code}</code></td>
                       <td>{plan.name}</td>
                       <td>{formatSpeed(plan.speed_mbps)}</td>
                       <td className="num">{formatInr(plan.price)}</td>
@@ -286,6 +300,7 @@ export default async function PlansPage({
               <table>
                 <thead>
                   <tr>
+                    <th>Code</th>
                     <th>Name</th>
                     <th>Type</th>
                     <th className="num">Amount</th>
@@ -296,6 +311,7 @@ export default async function PlansPage({
                 <tbody>
                   {charges.map((item) => (
                     <tr key={item.id}>
+                      <td><code>{item.code}</code></td>
                       <td>{item.name}</td>
                       <td>{KIND_LABEL[item.kind] ?? item.kind}</td>
                       <td className="num">{formatInr(item.amount)}</td>
@@ -318,6 +334,7 @@ export default async function PlansPage({
               <table>
                 <thead>
                   <tr>
+                    <th>Code</th>
                     <th>Name</th>
                     <th>Applies to</th>
                     <th>Frequency</th>
@@ -328,6 +345,7 @@ export default async function PlansPage({
                 <tbody>
                   {discounts.map((item) => (
                     <tr key={item.id}>
+                      <td><code>{item.code}</code></td>
                       <td>{item.name}</td>
                       <td>{appliesLabel(item.applies_to)}</td>
                       <td>{item.frequency === "once" ? "One time" : "Always with the internet plan"}</td>
