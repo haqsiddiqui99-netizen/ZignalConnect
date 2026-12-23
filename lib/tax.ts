@@ -173,9 +173,12 @@ export function invoiceTotals(gross: number, included: boolean, percent: number)
   };
 }
 
+/** The line on a closing payment that takes off the part payments made before it. */
+export const RECEIVED_EARLIER = "Part payments received earlier";
+
 const TAX_ROW = /^(tax |cgst |sgst |igst )/i;
 
-export function closedInvoiceView(raw: string | undefined, amount: number) {
+export function closedInvoiceView(raw: string | undefined, paid: number) {
   let stored: { description: string; amount: number }[] = [];
   try {
     const parsed = JSON.parse(raw || "[]") as { description?: string; amount?: number }[];
@@ -185,15 +188,19 @@ export function closedInvoiceView(raw: string | undefined, amount: number) {
   } catch {
     stored = [];
   }
+  // The invoice is for the whole bill, so its tax is worked out before the earlier part payments come off.
+  const received = -stored.filter((line) => line.description === RECEIVED_EARLIER).reduce((sum, line) => sum + line.amount, 0);
+  stored = stored.filter((line) => line.description !== RECEIVED_EARLIER);
+  const amount = paid + received;
   const source = stored.length > 0 ? stored : [{ description: "Payment", amount }];
   const lines = source.filter((line) => !TAX_ROW.test(line.description));
   const goods = lines.length > 0 ? lines : [{ description: "Payment", amount }];
   const goodsSum = goods.reduce((sum, line) => sum + line.amount, 0);
   if (amount > goodsSum) {
     const added = gstOnRate(goodsSum, 18);
-    return { lines: goods, tax: { subtotal: added.taxable, cgst: added.cgst, sgst: added.sgst, rate: 18, grand: added.total } };
+    return { lines: goods, received, tax: { subtotal: added.taxable, cgst: added.cgst, sgst: added.sgst, rate: 18, grand: added.total } };
   }
-  return { lines: goods, tax: invoiceTotals(amount, true, 18) };
+  return { lines: goods, received, tax: invoiceTotals(amount, true, 18) };
 }
 
 export function gstIncluded(total: number, rate = 18) {

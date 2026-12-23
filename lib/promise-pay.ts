@@ -1,9 +1,9 @@
 import { cycleAfter, nextRenewalDate } from "@/lib/bill-cycle";
-import { invoiceFor } from "@/lib/charges";
+import { openBill } from "@/lib/balance";
 import { many, run } from "@/lib/db";
 import { addDays, isDate, todayISO } from "@/lib/format";
 import { pushLine } from "@/lib/line-link";
-import { getProvider, getSubscriber, listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans } from "@/lib/queries";
+import { getProvider, getSubscriber } from "@/lib/queries";
 
 export const PROMISE_WINDOW_DAYS = 14;
 
@@ -56,10 +56,7 @@ export async function settleExpiredPromises(today = todayISO()) {
   for (const row of due) {
     const person = getSubscriber(row.id, row.provider_id);
     if (!person || !person.promise_on || person.promise_on >= today) continue;
-    const open = invoiceFor(person, listCustomerCharges(person.id), {
-      discounts: listCustomerDiscounts(person.id),
-      extraPlans: listCustomerExtraPlans(person.id),
-    }).due;
+    const open = openBill(person).balance;
     const cut = open > 0 && (person.disconnect_unpaid === 1 || person.promise_was_down === 1);
     if (cut && person.status !== "disconnected" && person.status !== "collection" && person.status !== "write_off") {
       run("UPDATE customers SET promise_on = '', promise_was_down = 0, status = 'disconnected' WHERE id = ?", person.id);

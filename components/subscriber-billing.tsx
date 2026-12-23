@@ -5,6 +5,7 @@ import {
   deleteCustomerDiscount,
   disconnectExtraPlan,
   cancelPromise,
+  closeCoveredBill,
   recordPayment,
   saveCustomerCharge,
   savePromise,
@@ -42,12 +43,13 @@ function ClosedInvoiceBreakdown({ payment }: { payment: Payment }) {
           ))}
         </tbody>
       </table>
-      <InvoiceTotalsBlock tax={closed.tax} />
+      <InvoiceTotalsBlock tax={closed.tax} received={closed.received} paid={payment.amount} />
     </>
   );
 }
 
-function InvoiceTotalsBlock({ tax }: { tax: InvoiceTotals }) {
+/** With part payments, the grand total is followed by what was received earlier and what is left, or was paid to close it. */
+function InvoiceTotalsBlock({ tax, received = 0, paid }: { tax: InvoiceTotals; received?: number; paid?: number }) {
   const half = String(tax.rate / 2);
   return (
     <div className="invoice-totals">
@@ -67,6 +69,18 @@ function InvoiceTotalsBlock({ tax }: { tax: InvoiceTotals }) {
         <span>Grand total</span>
         <span>{formatInr(tax.grand, 2)}</span>
       </div>
+      {received > 0 ? (
+        <>
+          <div>
+            <span>Part payments received</span>
+            <span>{formatInr(-received, 2)}</span>
+          </div>
+          <div>
+            <span>{paid === undefined ? "Balance due" : "Paid to close"}</span>
+            <span>{formatInr(paid ?? Math.max(0, tax.grand - received), 2)}</span>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -264,6 +278,7 @@ export function SubscriberBilling({
   discounts,
   extraPlans,
   payments,
+  partPaid,
   line,
   part = "invoice",
   view = "open",
@@ -276,12 +291,15 @@ export function SubscriberBilling({
   discounts: CustomerDiscount[];
   extraPlans: CustomerExtraPlan[];
   payments: Payment[];
+  partPaid: number;
   line: string;
   part?: "invoice" | "payment" | "plans";
   view?: "open" | "closed";
 }) {
   const base = `/provider/subscriber/${person.id}?tab=${part}`;
   const bill = invoiceFor(person, charges, { discounts, extraPlans });
+  const balance = Math.max(0, bill.due - partPaid);
+  const covered = partPaid > 0 && bill.due > 0 && balance === 0;
   const openCharges = charges.filter((charge) => charge.frequency !== "once" || !charge.billed);
   const billedCharges = charges.filter((charge) => charge.frequency === "once" && charge.billed);
   const closedInvoices = payments.filter((payment) => payment.kind !== "partial");
@@ -289,7 +307,7 @@ export function SubscriberBilling({
   const planAmount = person.plan_amount > 0 ? person.plan_amount : person.price;
   const today = todayISO();
   const promised = isDate(person.promise_on) && person.promise_on >= today;
-  const canPromise = promiseAllowed(person, bill.due);
+  const canPromise = promiseAllowed(person, balance);
   const dates = promiseWindow(person.renew_date, today);
   const paymentDue = promised ? person.promise_on : person.renew_date;
   const invoiceNote = promised
@@ -306,7 +324,7 @@ export function SubscriberBilling({
       <article className="card">
         <h2>Open invoice</h2>
         <p className="fine">
-          {invoiceNote} These lines are not on a receipt yet. The amount due is {formatInr(bill.due)}.
+          {invoiceNote} These lines are not on a receipt yet. The amount due is {formatInr(balance)}.{partPaid > 0 ? ` ${formatInr(partPaid)} of ${formatInr(bill.due)} is already paid.` : ""}
         </p>
         {bill.lines.length === 0 ? (
           <p>Nothing is waiting on the next bill.</p>
@@ -338,15 +356,22 @@ export function SubscriberBilling({
                 ))}
               </tbody>
             </table>
-            <InvoiceTotalsBlock tax={bill.tax} />
+            <InvoiceTotalsBlock tax={bill.tax} received={partPaid} />
           </div>
         )}
+        {covered ? (
+          <form action={closeCoveredBill} className="stack" style={{ marginTop: 16 }}>
+            <input type="hidden" name="customer_id" value={person.id} />
+            <p>The part payments cover this bill. Close it to move the renewal. No new payment is recorded.</p>
+            <SubmitButton pendingLabel="Closing…">Close bill and renew</SubmitButton>
+          </form>
+        ) : (
         <form action={recordPayment} className="stack" style={{ marginTop: 16 }}>
           <input type="hidden" name="customer_id" value={person.id} />
           <div className="row-2">
             <label className="field">
               <span>Record payment (₹)</span>
-              <input name="amount" type="number" min={1} step={1} required defaultValue={bill.due || ""} />
+              <input name="amount" type="number" min={1} step={1} required defaultValue={balance || ""} />
             </label>
             <label className="field">
               <span>Method</span>
@@ -365,6 +390,7 @@ export function SubscriberBilling({
           </label>
           <SubmitButton pendingLabel="Recording…">Record payment</SubmitButton>
         </form>
+        )}
         {canPromise || promised ? (
           <div className="promise-pay">
             <h2>Promise to pay</h2>

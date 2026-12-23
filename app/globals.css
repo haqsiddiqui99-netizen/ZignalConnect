@@ -1204,6 +1204,19 @@ a.rowlink:hover { border-bottom-color: var(--ink); }
 .subscriber-tools .filters select { min-width: 0; flex: 1 1 120px; width: auto; }
 .subscriber-tools .demo-row { flex-wrap: nowrap; justify-content: flex-end; }
 .pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 14px; }
+.due-actions { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+@media (max-width: 720px) {
+  .stats.dues-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .dues-stats .stat { padding: 12px 14px; }
+  .dues-stats .stat b { font-size: var(--text-count); }
+  .dues-table table, .dues-table tbody { display: block; min-width: 0; }
+  .dues-table thead { display: none; }
+  .dues-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .dues-table td { display: block; padding: 0; border: 0; }
+  .dues-table td:nth-child(4), .dues-table td:nth-child(5) { grid-column: 1 / -1; }
+  .dues-table td:nth-child(3) { grid-column: 1; }
+  .dues-table td:nth-child(6) { grid-column: 2; grid-row: 2; }
+}
 .pager .btn[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
 .filters input, .filters select { width: auto; min-width: 160px; background-color: var(--card); }
 .filters.one-line { flex-wrap: nowrap; }

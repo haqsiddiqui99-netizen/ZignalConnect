@@ -50,7 +50,7 @@ export default async function ImportPaymentsPage({
               <li>Source is a dropdown: UPI, Cash, or Internet.</li>
               <li>Payment amount is whole rupees. Date can be YYYY-MM-DD or DD/MM/YYYY.</li>
               <li>Transaction id is stored on the receipt. Leave it blank for cash and a reference is created. The same transaction id is not recorded twice.</li>
-              <li>A payment that covers the open bill moves the renewal date, the same as recording it on the subscriber. A smaller amount is a partial payment and leaves the renewal date.</li>
+              <li>A smaller amount is a part payment and comes off the balance. The payment that clears the balance moves the renewal date, the same as recording it on the subscriber.</li>
             </ol>
           </div>
         </article>

@@ -6,11 +6,11 @@ import { PortalNav } from "@/components/portal-nav";
 import { SubscriberChat } from "@/components/subscriber-chat";
 import { SubmitButton } from "@/components/submit-button";
 import { billCycleLabel } from "@/lib/bill-cycle";
-import { invoiceFor } from "@/lib/charges";
+import { openBill } from "@/lib/balance";
 import { portalBrand } from "@/lib/entitlements";
 import { connectionId, dueLabel, formatDate, formatInr, formatSpeed } from "@/lib/format";
 import { lineStatusLabel } from "@/lib/line-status";
-import { getSubscriberByUserId, listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans } from "@/lib/queries";
+import { getSubscriberByUserId } from "@/lib/queries";
 
 function namedLine(count: number, singular: string, plural: string, names: string, empty: string) {
   if (count === 0) return empty;
@@ -27,14 +27,10 @@ export default async function PortalLayout({ children }: { children: React.React
   }
   const brand = portalBrand(session.productPlan, session.brandName, session.logoLetter);
   const person = getSubscriberByUserId(session.uid);
-  const charges = person ? listCustomerCharges(person.id) : [];
-  const discounts = person ? listCustomerDiscounts(person.id) : [];
-  const dueAmount = person
-    ? invoiceFor(person, charges, {
-        discounts,
-        extraPlans: listCustomerExtraPlans(person.id),
-      }).due
-    : 0;
+  const bill = person ? openBill(person) : null;
+  const charges = bill?.charges ?? [];
+  const discounts = bill?.discounts ?? [];
+  const dueAmount = bill?.balance ?? 0;
   const chargeNames = charges.map((charge) => charge.label).filter(Boolean).join(", ");
   const discountNames = discounts.map((discount) => discount.name).filter(Boolean).join(", ");
   return (

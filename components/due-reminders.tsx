@@ -1,0 +1,38 @@
+"use client";
+
+import { useTransition } from "react";
+import { emailDueReminders, noteWhatsAppReminder } from "@/lib/actions";
+import { SubmitButton } from "@/components/submit-button";
+
+/** A plain link, so the browser opens WhatsApp itself and no pop-up blocker gets in the way. */
+export function WhatsAppRemind({ id, href, name, again }: { id: number; href: string; name: string; again: boolean }) {
+  const [, startTransition] = useTransition();
+  return (
+    <a
+      className={again ? "btn small" : "btn small primary"}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`Remind ${name} on WhatsApp`}
+      onClick={() => startTransition(() => noteWhatsAppReminder(id))}
+    >
+      {again ? "Open again" : "WhatsApp"}
+    </a>
+  );
+}
+
+export function EmailAllDues({ count, view, q, todo }: { count: number; view: string; q: string; todo: boolean }) {
+  return (
+    <form
+      action={emailDueReminders}
+      onSubmit={(event) => {
+        if (!window.confirm(`Email a payment reminder to ${count} subscriber${count === 1 ? "" : "s"} now?`)) event.preventDefault();
+      }}
+    >
+      <input type="hidden" name="view" value={view} />
+      <input type="hidden" name="q" value={q} />
+      <input type="hidden" name="todo" value={todo ? "1" : ""} />
+      <SubmitButton pendingLabel="Sending…">Email all {count}</SubmitButton>
+    </form>
+  );
+}

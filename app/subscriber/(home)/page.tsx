@@ -5,7 +5,7 @@ import { requireRole } from "@/lib/auth";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, StatusPill } from "@/components/ui";
 import { billCycleLabel, nextRenewalDate } from "@/lib/bill-cycle";
-import { invoiceFor } from "@/lib/charges";
+import { openBill } from "@/lib/balance";
 import {
   connectionId,
   dueLabel,
@@ -20,9 +20,6 @@ import { allows } from "@/lib/entitlements";
 import { settleExpiredPromises } from "@/lib/promise-pay";
 import {
   getSubscriberByUserId,
-  listCustomerCharges,
-  listCustomerDiscounts,
-  listCustomerExtraPlans,
   listCustomerOffers,
   listPayments,
   listReminders,
@@ -94,11 +91,11 @@ export default async function PortalHome({
   const payments = listPayments({ customerId: person.id }).slice(0, 3);
   const reminders = listReminders(person.id);
   const offers = listCustomerOffers(person.id);
-  const dueAmount = invoiceFor(person, listCustomerCharges(person.id), {
-    discounts: listCustomerDiscounts(person.id),
-    extraPlans: listCustomerExtraPlans(person.id),
-  }).due;
-  const live = billingReminder(person.status, person.renew_date, person.plan_name, dueAmount, person.bill_cycle, person.promise_on);
+  const bill = openBill(person);
+  const live =
+    bill.covered && person.status !== "write_off"
+      ? { title: "Payment received", body: `Your payments cover this bill. ${session.brandName} will close it and move the renewal.` }
+      : billingReminder(person.status, person.renew_date, person.plan_name, bill.balance, person.bill_cycle, person.promise_on);
 
   return (
     <>
@@ -121,7 +118,12 @@ export default async function PortalHome({
           </div>
         </div>
         <div>
-          <p className="hero-price">{formatInr(dueAmount)}</p>
+          <p className="hero-price">{formatInr(bill.balance)}</p>
+          {bill.partPaid > 0 ? (
+            <p>
+              {formatInr(bill.partPaid)} of {formatInr(bill.due)} received
+            </p>
+          ) : null}
           <p>
             {billCycleLabel(person.bill_cycle).toLowerCase()} · renews {formatDate(person.renew_date)}
             {isDate(person.promise_on) && person.promise_on >= todayISO() ? ` · promise ${formatDate(person.promise_on)}` : ""}

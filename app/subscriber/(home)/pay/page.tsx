@@ -10,7 +10,8 @@ import { Banner } from "@/components/ui";
 import { promoOff } from "@/lib/checkout";
 import { allows } from "@/lib/entitlements";
 import { billCycleAdvance, billCycleLabel, nextRenewalDate } from "@/lib/bill-cycle";
-import { billTaxNote, chargeSummary, discountSummary, invoiceFor, openCharges } from "@/lib/charges";
+import { openBill } from "@/lib/balance";
+import { billTaxNote, chargeSummary, discountSummary, openCharges } from "@/lib/charges";
 import { connectionId, formatDate, formatInr, formatSpeed, formatStamp, todayISO } from "@/lib/format";
 import {
   collectOptions,
@@ -18,9 +19,6 @@ import {
   getProvider,
   getSubscriberByUserId,
   latestUpiClaim,
-  listCustomerCharges,
-  listCustomerDiscounts,
-  listCustomerExtraPlans,
 } from "@/lib/queries";
 
 export const metadata = { title: "Pay bill" };
@@ -47,21 +45,20 @@ export default async function PayPage({
   if (!person) notFound();
   const provider = getProvider(session.providerId);
   const ways = collectOptions(provider);
-  const extras = openCharges(listCustomerCharges(person.id));
-  const discounts = listCustomerDiscounts(person.id);
-  const extraPlans = listCustomerExtraPlans(person.id);
-  const due = invoiceFor(person, extras, { discounts, extraPlans }).due;
+  const bill = openBill(person);
+  const { discounts, extraPlans, due, balance } = bill;
+  const extras = openCharges(bill.charges);
   const promo = query.promo ? findCataloguePromo(session.providerId, query.promo) : undefined;
   const promoMode = promo?.mode === "percent" || promo?.mode === "amount" ? promo.mode : undefined;
   const already = promo ? discounts.some((discount) => discount.name.toLowerCase() === promo.name.toLowerCase()) : false;
-  const off = promo && promoMode && !already ? promoOff(due, promoMode, promo.value) : 0;
-  const payable = Math.max(0, due - off);
+  const off = promo && promoMode && !already ? Math.min(balance, promoOff(due, promoMode, promo.value)) : 0;
+  const payable = balance - off;
   const nextDate = nextRenewalDate(person.renew_date, todayISO(), person.bill_cycle);
   const notice =
     query.notice === "gateway"
       ? "The payment gateway is not connected yet. Nothing was charged, the renewal is unchanged, and no receipt was issued."
       : query.notice;
-  const online = allows(session.productPlan, "onlinePay") && due > 0;
+  const online = allows(session.productPlan, "onlinePay") && balance > 0;
   const showGateway = online && ways.gateway;
   const showUpi = online && ways.upi && !ways.gateway;
   const claim = latestUpiClaim(person.id);
@@ -95,10 +92,15 @@ export default async function PayPage({
           <p className="pay-sub">
             {person.plan_name} · {formatSpeed(person.speed_mbps)} · {billCycleLabel(person.bill_cycle).toLowerCase()} · due {formatDate(person.renew_date)}
           </p>
+          {bill.partPaid > 0 ? (
+            <p className="pay-sub">
+              {formatInr(bill.partPaid)} of {formatInr(due)} already received
+            </p>
+          ) : null}
           {off > 0 && promo ? (
             <p className="pay-chip">
               <span>
-                {promo.name} takes {formatInr(off)} off {formatInr(due)}
+                {promo.name} takes {formatInr(off)} off {formatInr(balance)}
               </span>
               <Link href="/subscriber/pay">Remove</Link>
             </p>
@@ -178,14 +180,21 @@ export default async function PayPage({
               </form>
             </section>
           ) : null}
+          {bill.covered ? (
+            <section className="pay-way">
+              <h2>Nothing left to pay</h2>
+              <p className="pay-note">Your payments cover this bill. {session.brandName} will close it and move the renewal.</p>
+            </section>
+          ) : (
           <section className="pay-way">
             <h2>Pay cash</h2>
             <p className="pay-note">
-              Pay {formatInr(due)} at the {session.brandName} office or to the collection agent
+              Pay {formatInr(balance)} at the {session.brandName} office or to the collection agent
               {session.supportPhone ? `, or call ${session.supportPhone}` : ""}. Give your connection ID, {connectionId(person.id)}. The provider records it on your
               line, and the renewal moves then.
             </p>
           </section>
+          )}
         </div>
       </article>
     </>

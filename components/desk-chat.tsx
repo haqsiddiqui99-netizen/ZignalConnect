@@ -53,7 +53,7 @@ function answersFor(catalogue: {
     },
     {
       question: "Record a payment",
-      text: "Open the subscriber and record the payment as cash, UPI, or internet. A payment that covers the bill moves the renewal date. A smaller amount stays partial.",
+      text: "Open the subscriber and record the payment as cash, UPI, or internet. A smaller amount is a part payment and comes off the balance. The payment that clears the balance moves the renewal date.",
       href: "/provider/subscriber",
       label: "Open subscribers",
     },

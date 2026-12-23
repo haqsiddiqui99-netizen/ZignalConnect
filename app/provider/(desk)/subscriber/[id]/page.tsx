@@ -7,6 +7,7 @@ import { SubscriberSheet } from "@/components/subscriber-sheet";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, StatusPill } from "@/components/ui";
 import { requireRole } from "@/lib/auth";
+import { partPaid } from "@/lib/balance";
 import { allows } from "@/lib/entitlements";
 import { connectionId, formatStamp } from "@/lib/format";
 import { settleExpiredPromises } from "@/lib/promise-pay";
@@ -114,6 +115,7 @@ export default async function CustomerDetailPage({
           discounts={discounts}
           extraPlans={extraPlans}
           payments={payments}
+          partPaid={billing ? partPaid(person.id) : 0}
           line={query.line ?? ""}
           part={tab}
           view={invoiceView}

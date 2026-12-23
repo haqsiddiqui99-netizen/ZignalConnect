@@ -1,8 +1,8 @@
 import { many, one, run } from "@/lib/db";
 import { CATALOG, isProductPlan } from "@/lib/entitlements";
-import { formatDate, formatStamp, nowStamp, todayISO } from "@/lib/format";
+import { formatDate, formatInr, formatStamp, nowStamp, todayISO } from "@/lib/format";
 import { getPlatformProfile, getProvider, getUsage, trialStatus } from "@/lib/queries";
-import { gstAdded, gstIncluded, gstMode } from "@/lib/tax";
+import { RECEIVED_EARLIER, gstAdded, gstIncluded, gstMode } from "@/lib/tax";
 import type { ReceiptDoc } from "@/components/receipt-sheet";
 
 export type DeskCharge = {
@@ -96,11 +96,24 @@ function storedLines(row: IncomeRow) {
   }
 }
 
+/** This receipt is only for the balance. The earlier part payments have their own, and the closed invoice has the full breakdown. */
+function balanceLine(stored: { description: string; amount: number }[], paid: number, received: number) {
+  const items = stored.filter((line) => line.amount > 0).map((line) => line.description).join("; ");
+  return {
+    description: `Balance of ${formatInr(paid + received)} bill, after ${formatInr(received)} received earlier: ${items}`,
+    sac: "998422",
+    amount: paid,
+  };
+}
+
 function buildIncome(row: IncomeRow): ReceiptDoc {
   const partial = row.kind === "partial" ? "Partial payment toward " : "";
   const stored = storedLines(row);
+  const received = -stored.filter((line) => line.description === RECEIVED_EARLIER).reduce((sum, line) => sum + line.amount, 0);
   const lines =
-    stored.length > 0
+    received > 0
+      ? [balanceLine(stored, row.amount, received)]
+      : stored.length > 0
       ? stored.map((line) => ({ description: line.description, sac: "998422", amount: line.amount }))
       : [
           {

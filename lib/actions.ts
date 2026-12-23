@@ -60,10 +60,12 @@ import { syncDeskOverflow } from "@/lib/receipts";
 import { promiseAllowed, promiseWindow, renewalAfterPayment } from "@/lib/promise-pay";
 import { nextDeskFeeDate, postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
-import { blankChargeAmount, invoiceFor, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
+import { blankChargeAmount, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
+import { applyPayment, openBill, withReceived } from "@/lib/balance";
+import { emailableDues, filterDues, isDueView, listDues, recordDueReminder } from "@/lib/dues";
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { paymentSource, readPaymentWorkbook } from "@/lib/payment-book";
-import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listCustomerCharges, listOpenDesks, listCustomerDiscounts, listCustomerExtraPlans, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
+import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listOpenDesks, listCustomerDiscounts, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
 import { isValidUserId, normalizeUserId, USER_ID_RULE } from "@/lib/user-id";
 import { SUPPORT_STATUSES, supportIsFinished } from "@/lib/support";
 
@@ -96,6 +98,7 @@ function refresh() {
   revalidatePath("/provider/revenue");
   revalidatePath("/provider/import");
   revalidatePath("/provider/payments");
+  revalidatePath("/provider/dues");
   revalidatePath("/provider/upgrade");
   revalidatePath("/provider/team");
   revalidatePath("/provider/reports");
@@ -830,11 +833,7 @@ export async function savePromise(formData: FormData) {
   if (!isDate(date) || date < window.earliest || date > window.latest) {
     go(`/provider/subscriber/${id}`, { tab: "invoice", error: "Pick a promise date within 14 days after the renewal date." });
   }
-  const due = invoiceFor(current, listCustomerCharges(id), {
-    discounts: listCustomerDiscounts(id),
-    extraPlans: listCustomerExtraPlans(id),
-  }).due;
-  if (!promiseAllowed(current, due)) {
+  if (!promiseAllowed(current, openBill(current).balance)) {
     go(`/provider/subscriber/${id}`, { tab: "invoice", error: "A promise is for an active line that is due, or a line that is already disconnected." });
   }
   const wasDown = current.promise_on ? current.promise_was_down : current.status === "disconnected" ? 1 : 0;
@@ -888,29 +887,11 @@ export async function recordPayment(formData: FormData) {
   if (!methods.includes(method)) go(`/provider/subscriber/${id}`, { tab: "billing", error: "Choose a payment method." });
   if (note.length > 200) go(`/provider/subscriber/${id}`, { tab: "billing", error: "Keep the payment note short." });
 
-  const charges = listCustomerCharges(id);
-  const discounts = listCustomerDiscounts(id);
-  const extraPlans = listCustomerExtraPlans(id);
   const today = todayISO();
   const periodStart = current.renew_date > today ? today : current.renew_date;
-  const built = invoiceFor(current, charges, {
-    discounts,
-    extraPlans,
-  });
-  const due = built.due;
-  const kind = amount >= due ? "full" : "partial";
+  const { kind, lineItems } = applyPayment(current, amount);
   const periodEnd = kind === "full" ? renewalAfterPayment(current.renew_date, current.promise_on, today, current.bill_cycle) : current.renew_date;
   const reference = makeRef();
-  const lineItems =
-    kind === "full"
-      ? JSON.stringify(
-          invoiceFor(current, charges, {
-            paid: amount,
-            discounts,
-            extraPlans,
-          }).lines,
-        )
-      : "";
 
   const db = getDb();
   let paymentId = 0;
@@ -954,6 +935,51 @@ export async function recordPayment(formData: FormData) {
 
   refresh();
   go(`/provider/receipt/income/${paymentId}`);
+}
+
+/**
+ * The part payments already add up to the bill, for example after a discount was added or a payment was corrected.
+ * The last of them becomes the closing payment, so no extra money is recorded.
+ */
+export async function closeCoveredBill(formData: FormData) {
+  const session = await requireRole("admin");
+  const id = Number(formData.get("customer_id"));
+  const current = getSubscriber(id, session.providerId);
+  if (!current) go("/provider/subscriber", { error: "That subscriber was not found." });
+  const open = openBill(current);
+  const last = one<{ id: number; amount: number; paid_at: string }>(
+    "SELECT id, amount, paid_at FROM payments WHERE customer_id = ? AND kind = 'partial' ORDER BY id DESC LIMIT 1",
+    id,
+  );
+  if (!open.covered || !last) go(`/provider/subscriber/${id}`, { tab: "invoice", error: "This bill still has a balance to pay." });
+  const extra = open.partPaid - open.due;
+  const lines = extra > 0 ? [...open.lines, { description: "Additional amount", amount: extra }] : open.lines;
+  const paidOn = last.paid_at.slice(0, 10);
+  const periodEnd = renewalAfterPayment(current.renew_date, current.promise_on, paidOn, current.bill_cycle);
+  const db = getDb();
+  db.exec("BEGIN");
+  try {
+    run(
+      "UPDATE payments SET kind = 'full', period_end = ?, line_items = ?, receipt_snapshot = '' WHERE id = ?",
+      periodEnd,
+      JSON.stringify(withReceived(lines, open.partPaid - last.amount)),
+      last.id,
+    );
+    run("UPDATE customers SET renew_date = ?, status = 'active', promise_on = '', promise_was_down = 0 WHERE id = ?", periodEnd, id);
+    run("UPDATE customer_charges SET billed = 1 WHERE customer_id = ? AND frequency = 'once' AND billed = 0", id);
+    run("UPDATE customer_discounts SET billed = 1 WHERE customer_id = ? AND frequency = 'once' AND billed = 0", id);
+    if (current.plan_frequency === "once") run("UPDATE customers SET plan_billed = 1 WHERE id = ?", id);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  const line = current.status !== "active" ? await syncNetworkLine(session.providerId, current.line_name, true, { quietIfIdle: true }) : { detail: "" };
+  refresh();
+  go(`/provider/subscriber/${id}`, {
+    tab: "invoice",
+    notice: `Bill closed. The next renewal is ${formatDate(periodEnd)}.${line.detail ? ` ${line.detail}` : ""}`,
+  });
 }
 
 function billingGo(id: number, params?: Record<string, string>): never {
@@ -1338,14 +1364,18 @@ export async function sendReminder(formData: FormData) {
   }
 
   const preset = readText(formData, "preset");
+  const { balance } = openBill(current);
+  if ((preset === "upcoming" || preset === "overdue") && balance <= 0) {
+    go(`/provider/subscriber/${id}`, { tab: "reminders", error: "Nothing is left to pay on this bill." });
+  }
   let title = "";
   let body = "";
   if (preset === "upcoming") {
     title = "Renewal coming up";
-    body = `${current.plan_name} renews on ${formatDate(current.renew_date)}. Amount due is ${formatInr(current.price)}.`;
+    body = `${current.plan_name} renews on ${formatDate(current.renew_date)}. Amount due is ${formatInr(balance)}.`;
   } else if (preset === "overdue") {
     title = "Payment overdue";
-    body = `The renewal dated ${formatDate(current.renew_date)} is still open. Please pay ${formatInr(current.price)} to keep ${current.plan_name} current.`;
+    body = `The renewal dated ${formatDate(current.renew_date)} is still open. Please pay ${formatInr(balance)} to keep ${current.plan_name} current.`;
   } else {
     title = readText(formData, "title");
     body = readText(formData, "body");
@@ -1378,8 +1408,69 @@ export async function sendReminder(formData: FormData) {
       ? `Reminder emailed to ${current.email}. A copy is on the subscriber portal.`
       : channel === "portal"
         ? "Reminder is on the subscriber portal."
-        : "Message and WhatsApp are not connected yet, so this reminder is only on the subscriber portal.";
+        : channel === "whatsapp"
+          ? "Automatic WhatsApp is not connected yet, so this reminder is only on the subscriber portal. To send it from your own WhatsApp, open Payments due."
+          : "Message is not connected yet, so this reminder is only on the subscriber portal.";
   go(`/provider/subscriber/${id}`, { notice: delivery });
+}
+
+/** Staff tapped the WhatsApp button. The app cannot see whether they pressed Send, so this records only that it was opened. */
+export async function noteWhatsAppReminder(customerId: number) {
+  const session = await requireRole("admin");
+  if (!Number.isInteger(customerId) || !allows(session.productPlan, "sms")) return;
+  const row = listDues(session.providerId, session.brandName, customerId)[0];
+  if (!row?.whatsappLink) return;
+  recordDueReminder(row, "whatsapp");
+  refresh();
+}
+
+/** One "email all" click sends at most this many, so the page answers in reasonable time. */
+const DUE_EMAILS_PER_CLICK = 500;
+
+export async function emailDueReminders(formData: FormData) {
+  const session = await requireRole("admin");
+  const only = Number(formData.get("customer_id") || 0);
+  const viewText = readText(formData, "view");
+  const view = isDueView(viewText) ? viewText : "all";
+  const q = readText(formData, "q");
+  const todo = readText(formData, "todo") === "1";
+  const page = readText(formData, "page");
+  const back: Record<string, string> = {
+    ...(view !== "all" ? { view } : {}),
+    ...(q ? { q } : {}),
+    ...(todo ? { todo: "1" } : {}),
+    ...(page && page !== "1" ? { page } : {}),
+  };
+  if (!allows(session.productPlan, "emailReminders")) go("/provider/dues", { ...back, error: "This desk plan does not include email reminders." });
+  if (!mailConfigured()) go("/provider/dues", { ...back, error: "Email is not connected yet, so no reminder was sent." });
+
+  const rows = only
+    ? listDues(session.providerId, session.brandName, only)
+    : filterDues(listDues(session.providerId, session.brandName), { view, q, todo });
+  const ready = emailableDues(rows);
+  if (ready.length === 0) go("/provider/dues", { ...back, error: "Nobody here needs an email. They were emailed today, or their reminder is on hold." });
+  const batch = ready.slice(0, DUE_EMAILS_PER_CLICK);
+  const results = await sendMailBatch(
+    batch.map((row) => {
+      const mail = renewalMail({ ispName: session.brandName, signoff: session.brandName, title: row.title, body: row.body });
+      return { to: row.email, subject: mail.subject, text: mail.text, html: mail.html };
+    }),
+  );
+  let sent = 0;
+  batch.forEach((row, index) => {
+    if (!results[index]?.ok) return;
+    recordDueReminder(row, "email");
+    sent += 1;
+  });
+  refresh();
+  const failed = batch.length - sent;
+  const left = ready.length - batch.length;
+  const parts = [
+    sent > 0 ? (only ? `Reminder emailed to ${batch[0].email}.` : `${sent} reminder${sent === 1 ? "" : "s"} emailed.`) : "",
+    failed > 0 ? `${failed} could not be sent. Try again in a few minutes.` : "",
+    left > 0 ? `${left} still to send. Click again for the next group.` : "",
+  ].filter(Boolean);
+  go("/provider/dues", { ...back, [sent > 0 ? "notice" : "error"]: parts.join(" ") });
 }
 
 export async function savePlan(formData: FormData) {
@@ -1491,12 +1582,9 @@ export async function payBill(formData: FormData) {
 type BillableSubscriber = NonNullable<ReturnType<typeof getSubscriberByUserId>>;
 
 function subscriberBill(providerId: number, current: BillableSubscriber, promoCode: string) {
-  const charges = listCustomerCharges(current.id);
-  const discounts = listCustomerDiscounts(current.id);
-  const extraPlans = listCustomerExtraPlans(current.id);
-  const built = invoiceFor(current, charges, { discounts, extraPlans });
-  const due = built.due;
-  if (due <= 0) go("/subscriber/pay", { error: "Nothing is due on this line." });
+  const built = openBill(current);
+  const { due, balance, discounts } = built;
+  if (balance <= 0) go("/subscriber/pay", { error: "Nothing is due on this line." });
   let promoName = "";
   let off = 0;
   if (promoCode) {
@@ -1508,10 +1596,11 @@ function subscriberBill(providerId: number, current: BillableSubscriber, promoCo
       go("/subscriber/pay", { error: "That promo is already on this bill." });
     }
     promoName = promo.name;
-    off = promoOff(due, promo.mode, promo.value);
+    off = Math.min(balance, promoOff(due, promo.mode, promo.value));
   }
-  const lineItems = JSON.stringify(off > 0 ? [...built.lines, { description: `${promoName} promo`, amount: -off }] : built.lines);
-  return { payable: Math.max(0, due - off), promoName, lineItems };
+  const lines = off > 0 ? [...built.lines, { description: `${promoName} promo`, amount: -off }] : built.lines;
+  const lineItems = JSON.stringify(withReceived(lines, built.partPaid));
+  return { payable: balance - off, promoName, lineItems };
 }
 
 function settleSubscriberBill(
@@ -2662,17 +2751,9 @@ export async function importPayments(formData: FormData) {
         fail("That subscriber was not found.");
         continue;
       }
-      const charges = listCustomerCharges(customerId);
-      const discounts = listCustomerDiscounts(customerId);
-      const extraPlans = listCustomerExtraPlans(customerId);
-      const due = invoiceFor(current, charges, { discounts, extraPlans }).due;
-      const kind = amount >= due ? "full" : "partial";
+      const { kind, lineItems } = applyPayment(current, amount);
       const periodStart = current.renew_date > paidOn ? paidOn : current.renew_date;
       const periodEnd = kind === "full" ? renewalAfterPayment(current.renew_date, current.promise_on, paidOn, current.bill_cycle) : current.renew_date;
-      const lineItems =
-        kind === "full"
-          ? JSON.stringify(invoiceFor(current, charges, { paid: amount, discounts, extraPlans }).lines)
-          : "";
       run(
         `INSERT INTO payments
           (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items)

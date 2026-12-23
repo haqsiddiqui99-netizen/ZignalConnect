@@ -58,13 +58,15 @@ export function dueLabel(iso: string) {
   return `Due in ${days} days`;
 }
 
+// Building a formatter is slow, so long lists share one of each.
+const dayFormat = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
+const rupeeFormats = new Map<number, Intl.NumberFormat>();
+
 export function formatDate(iso: string) {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+  const date = new Date(y, m - 1, d);
+  // The shared formatter throws on a blank date. A page should not fail over one.
+  return Number.isNaN(date.getTime()) ? "Invalid Date" : dayFormat.format(date);
 }
 
 export function formatStamp(stamp: string) {
@@ -84,12 +86,17 @@ export function formatClock(stamp: string) {
 }
 
 export function formatInr(amount: number, fractionDigits = 0) {
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    minimumFractionDigits: fractionDigits,
-    maximumFractionDigits: fractionDigits,
-  }).format(amount);
+  let format = rupeeFormats.get(fractionDigits);
+  if (!format) {
+    format = new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: "INR",
+      minimumFractionDigits: fractionDigits,
+      maximumFractionDigits: fractionDigits,
+    });
+    rupeeFormats.set(fractionDigits, format);
+  }
+  return format.format(amount);
 }
 
 export function formatSpeed(mbps: number) {

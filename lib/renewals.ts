@@ -1,11 +1,11 @@
 import { billCycleLabel } from "@/lib/bill-cycle";
-import { invoiceFor } from "@/lib/charges";
+import { openBill } from "@/lib/balance";
 import { many, one, run } from "@/lib/db";
 import { BILL_TERMS, CATALOG, allows, isBillTerm, isProductPlan, termQuote, type BillTerm, type ProductPlan } from "@/lib/entitlements";
 import { addDays, addMonths, daysUntil, formatDate, formatInr, formatSpeed, isDate, nowStamp, todayISO } from "@/lib/format";
 import { mailConfigured, renewalMail, sendMail, sendMailBatch, type MailJob } from "@/lib/mail";
 import { settleExpiredDeskPromises, settleExpiredPromises } from "@/lib/promise-pay";
-import { deskMailSettings, getPlatformProfile, getProvider, getSubscriber, listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans } from "@/lib/queries";
+import { deskMailSettings, getPlatformProfile, getProvider, getSubscriber } from "@/lib/queries";
 import { gstAdded } from "@/lib/tax";
 
 function deskFeeText(fee: number) {
@@ -43,11 +43,7 @@ function fillReminder(
 function amountDue(customerId: number, providerId: number) {
   const person = getSubscriber(customerId, providerId);
   if (!person) return null;
-  const due = invoiceFor(person, listCustomerCharges(person.id), {
-    discounts: listCustomerDiscounts(person.id),
-    extraPlans: listCustomerExtraPlans(person.id),
-  }).due;
-  return { person, due };
+  return { person, due: openBill(person).balance };
 }
 
 export function postOnboardingMessage(customerId: number, providerId: number) {

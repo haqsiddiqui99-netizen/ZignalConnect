@@ -208,7 +208,7 @@ export type ProviderRecord = {
   agent_rate: number;
 };
 
-const subscriberSelect = `
+export const subscriberSelect = `
   SELECT
     c.id, c.user_id, u.name, u.email, c.mobile, c.address, c.city, c.pincode, c.state, c.country, c.area, c.status,
     c.plan_id, c.plan_label, CASE WHEN c.plan_label <> '' THEN c.plan_label ELSE p.name END AS plan_name, p.speed_mbps, p.price, p.data_cap,
