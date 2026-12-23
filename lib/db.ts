@@ -5,11 +5,12 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { DEMO_ADMIN, DEMO_OPERATOR } from "@/lib/demo";
 import { addDays, addMonths, nowStamp, todayISO } from "@/lib/format";
 import { hashPassword, verifyPassword } from "@/lib/password";
+import { codeNumber, nextFreeCode, type CodeCategory } from "@/lib/code-gen";
 import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 10;
+const SCHEMA = 11;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -343,8 +344,7 @@ function migrate(db: DatabaseSync) {
         data_cap TEXT NOT NULL,
         description TEXT NOT NULL,
         code TEXT NOT NULL DEFAULT '',
-        UNIQUE (provider_id, name),
-        UNIQUE (provider_id, code) WHERE code <> ''
+        UNIQUE (provider_id, name)
       );
     `);
     if (planCount.n > 0) {
@@ -428,6 +428,7 @@ function migrate(db: DatabaseSync) {
   }
 
   ensureReceiptSchema(db);
+  ensureCatalogueCodes(db);
 }
 
 function ensureReceiptSchema(db: DatabaseSync) {
@@ -1009,80 +1010,6 @@ function seedDemoComplaints(db: DatabaseSync) {
 
 /** Gives every subscriber without a user_id one, unique on its desk, such as amehta1. */
 let userCodesFilled = false;
-let catalogueCodesFilled = false;
-
-function backfillCatalogueCodes(db: DatabaseSync) {
-  if (catalogueCodesFilled) return;
-  catalogueCodesFilled = true;
-
-  const planRows = db
-    .prepare(`SELECT id, provider_id FROM plans WHERE code = '' OR code IS NULL ORDER BY id`)
-    .all() as { id: number; provider_id: number | null }[];
-  const chargeRows = db
-    .prepare(`SELECT id, provider_id FROM charge_catalogue WHERE code = '' OR code IS NULL ORDER BY id`)
-    .all() as { id: number; provider_id: number | null }[];
-  const discountRows = db
-    .prepare(`SELECT id, provider_id FROM discount_catalogue WHERE code = '' OR code IS NULL ORDER BY id`)
-    .all() as { id: number; provider_id: number | null }[];
-
-  const taken = new Map<number, Map<string, Set<number>>>();
-  const takenFor = (providerId: number | null, category: string) => {
-    const pid = providerId ?? 0;
-    if (!taken.has(pid)) taken.set(pid, new Map());
-    const deskTaken = taken.get(pid)!;
-    if (!deskTaken.has(category)) {
-      const result = new Set<number>();
-      if (category === "RC") {
-        (db.prepare(`SELECT code FROM plans WHERE provider_id = ? AND code <> '' AND code IS NOT NULL`).all(pid) as { code: string }[]).forEach((row) => {
-          const match = row.code.match(/^RC(\d+)$/);
-          if (match) result.add(Number(match[1]));
-        });
-      } else if (category === "NRC") {
-        (db.prepare(`SELECT code FROM charge_catalogue WHERE provider_id = ? AND code <> '' AND code IS NOT NULL`).all(pid) as { code: string }[]).forEach((row) => {
-          const match = row.code.match(/^NRC(\d+)$/);
-          if (match) result.add(Number(match[1]));
-        });
-      } else if (category === "DSC") {
-        (db.prepare(`SELECT code FROM discount_catalogue WHERE provider_id = ? AND code <> '' AND code IS NOT NULL`).all(pid) as { code: string }[]).forEach((row) => {
-          const match = row.code.match(/^DSC(\d+)$/);
-          if (match) result.add(Number(match[1]));
-        });
-      }
-      deskTaken.set(category, result);
-    }
-    return deskTaken.get(category)!;
-  };
-
-  const nextFreeCode = (providerId: number | null, category: string) => {
-    const taken = takenFor(providerId, category);
-    for (let n = 1; ; n += 1) {
-      if (!taken.has(n)) return `${category}${String(n).padStart(3, "0")}`;
-    }
-  };
-
-  db.exec("BEGIN");
-  try {
-    for (const row of planRows) {
-      const code = nextFreeCode(row.provider_id, "RC");
-      takenFor(row.provider_id, "RC").add(Number(code.slice(2)));
-      db.prepare("UPDATE plans SET code = ? WHERE id = ?").run(code, row.id);
-    }
-    for (const row of chargeRows) {
-      const code = nextFreeCode(row.provider_id, "NRC");
-      takenFor(row.provider_id, "NRC").add(Number(code.slice(3)));
-      db.prepare("UPDATE charge_catalogue SET code = ? WHERE id = ?").run(code, row.id);
-    }
-    for (const row of discountRows) {
-      const code = nextFreeCode(row.provider_id, "DSC");
-      takenFor(row.provider_id, "DSC").add(Number(code.slice(3)));
-      db.prepare("UPDATE discount_catalogue SET code = ? WHERE id = ?").run(code, row.id);
-    }
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
 
 function backfillUserCodes(db: DatabaseSync) {
   if (userCodesFilled) return;
@@ -1128,6 +1055,56 @@ function backfillUserCodes(db: DatabaseSync) {
   }
 }
 
+const CODED_TABLES: { table: string; category: CodeCategory; only: string }[] = [
+  // A custom plan made for one subscriber is unlisted and never shows a code.
+  { table: "plans", category: "RC", only: "AND listed = 1" },
+  { table: "charge_catalogue", category: "NRC", only: "" },
+  { table: "discount_catalogue", category: "DSC", only: "" },
+];
+
+/**
+ * Gives every catalogue item a code, unique on its desk, such as RC001.
+ * Runs at the end of migrate, once plans has its provider_id and both catalogue tables exist.
+ * SQLite allows a partial UNIQUE only as an index, not inside CREATE TABLE.
+ */
+function ensureCatalogueCodes(db: DatabaseSync) {
+  if (!columnNames(db, "plans").has("listed")) {
+    db.exec("ALTER TABLE plans ADD COLUMN listed INTEGER NOT NULL DEFAULT 1");
+  }
+  for (const { table, category, only } of CODED_TABLES) {
+    if (!columnNames(db, table).has("code")) db.exec(`ALTER TABLE ${table} ADD COLUMN code TEXT NOT NULL DEFAULT ''`);
+    const blank = db.prepare(`SELECT id, provider_id FROM ${table} WHERE code = '' ${only} ORDER BY id`).all() as {
+      id: number;
+      provider_id: number;
+    }[];
+    if (blank.length > 0) {
+      const takenByDesk = new Map<number, Set<number>>();
+      const coded = db.prepare(`SELECT provider_id, code FROM ${table} WHERE code <> ''`).all() as { provider_id: number; code: string }[];
+      const takenFor = (providerId: number) => {
+        const taken = takenByDesk.get(providerId) ?? new Set<number>();
+        takenByDesk.set(providerId, taken);
+        return taken;
+      };
+      for (const row of coded) takenFor(row.provider_id).add(codeNumber(row.code) ?? 0);
+      const update = db.prepare(`UPDATE ${table} SET code = ? WHERE id = ?`);
+      db.exec("BEGIN");
+      try {
+        for (const row of blank) {
+          const taken = takenFor(row.provider_id);
+          const code = nextFreeCode(category, taken);
+          taken.add(codeNumber(code) ?? 0);
+          update.run(code, row.id);
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    }
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_${table}_code ON ${table}(provider_id, code) WHERE code <> ''`);
+  }
+}
+
 function ensureCustomerTaxColumns(db: DatabaseSync) {
   const columns = columnNames(db, "customers");
   if (columns.size === 0) return;
@@ -1153,19 +1130,6 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
     if (!columns.has(name)) db.exec(`ALTER TABLE customers ADD COLUMN ${name} ${definition}`);
   }
   backfillUserCodes(db);
-  const planColumns = columnNames(db, "plans");
-  if (planColumns.size > 0 && !planColumns.has("code")) {
-    db.exec("ALTER TABLE plans ADD COLUMN code TEXT NOT NULL DEFAULT ''");
-  }
-  const chargeColumns = columnNames(db, "charge_catalogue");
-  if (chargeColumns.size > 0 && !chargeColumns.has("code")) {
-    db.exec("ALTER TABLE charge_catalogue ADD COLUMN code TEXT NOT NULL DEFAULT ''");
-  }
-  const discountColumns = columnNames(db, "discount_catalogue");
-  if (discountColumns.size > 0 && !discountColumns.has("code")) {
-    db.exec("ALTER TABLE discount_catalogue ADD COLUMN code TEXT NOT NULL DEFAULT ''");
-  }
-  backfillCatalogueCodes(db);
   if (!columnNames(db, "plans").has("listed")) {
     db.exec("ALTER TABLE plans ADD COLUMN listed INTEGER NOT NULL DEFAULT 1");
   }
@@ -1266,8 +1230,7 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
       tax_included INTEGER NOT NULL DEFAULT 1,
       tax_percent INTEGER NOT NULL DEFAULT 0,
       code TEXT NOT NULL DEFAULT '',
-      UNIQUE (provider_id, name),
-      UNIQUE (provider_id, code) WHERE code <> ''
+      UNIQUE (provider_id, name)
     );
     CREATE TABLE IF NOT EXISTS discount_catalogue (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1278,8 +1241,7 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
       mode TEXT NOT NULL,
       value INTEGER NOT NULL,
       code TEXT NOT NULL DEFAULT '',
-      UNIQUE (provider_id, name),
-      UNIQUE (provider_id, code) WHERE code <> ''
+      UNIQUE (provider_id, name)
     );
   `);
   // Every desk page filters users by provider and counts customers by plan. These keep that fast on a big book.
