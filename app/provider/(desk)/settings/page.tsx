@@ -16,7 +16,9 @@ import { NetworkBoxFields } from "@/components/network-box";
 import { SavedPaymentFields } from "@/components/saved-payment";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
+import { allows } from "@/lib/entitlements";
 import { REMINDER_DEFAULTS } from "@/lib/renewals";
+import { whatsAppRemindersReady } from "@/lib/whatsapp";
 import { formatStamp } from "@/lib/format";
 import { collectLine, deskMobile, getProvider, maskAccount, type ProviderRecord } from "@/lib/queries";
 
@@ -32,6 +34,7 @@ export default async function DeskSettings({
   const mobile = deskMobile(session.uid);
   const provider = getProvider(session.providerId);
 
+  const whatsAppAuto = whatsAppRemindersReady() && allows(session.productPlan, "sms");
   return (
     <>
       <header className="page-head">
@@ -236,7 +239,8 @@ export default async function DeskSettings({
           One email goes 3 days before the due date, and one on the due date, even when nobody opens the desk. A copy
           stays on the subscriber portal. A line that is already paid does not get either note. Use {"{name}"}, {"{plan}"},{" "}
           {"{date}"}, {"{amount}"}, and {"{isp}"} where the subscriber's details should appear. A new subscriber also gets a
-          welcome email with their sign-in details. Message and WhatsApp are not connected yet.
+          welcome email with their sign-in details.{" "}
+          {whatsAppAuto ? "The WhatsApp reminder uses wording approved by Meta, so the messages below are for email." : "Message and WhatsApp are not connected yet."}
         </p>
         {session.isOwner ? (
           <KeepForm action={saveReminderMessages} className="stack">
@@ -256,6 +260,15 @@ export default async function DeskSettings({
               <span>Due date — message</span>
               <textarea name="due_body" required maxLength={400} rows={3} defaultValue={provider?.reminder_due_body || REMINDER_DEFAULTS.dueBody} />
             </label>
+            {whatsAppAuto ? (
+              <label className="field">
+                <span>Also send these two reminders on WhatsApp</span>
+                <select name="whatsapp_auto" defaultValue={provider?.whatsapp_auto ? "1" : "0"}>
+                  <option value="0">No, email only</option>
+                  <option value="1">Yes, between 9 am and 8 pm</option>
+                </select>
+              </label>
+            ) : null}
             <SubmitButton className="btn small">Save reminder messages</SubmitButton>
           </KeepForm>
         ) : (

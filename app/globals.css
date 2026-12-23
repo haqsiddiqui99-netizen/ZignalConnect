@@ -1210,6 +1210,7 @@ a.rowlink:hover { border-bottom-color: var(--ink); }
 .subscriber-tools .filters select { min-width: 0; flex: 1 1 120px; width: auto; }
 .subscriber-tools .demo-row { flex-wrap: nowrap; justify-content: flex-end; }
 .pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 14px; }
+.due-failed { color: var(--bad); }
 .due-actions { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
 @media (max-width: 720px) {
   .stats.dues-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }

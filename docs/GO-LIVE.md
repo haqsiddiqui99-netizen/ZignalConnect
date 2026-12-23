@@ -21,7 +21,8 @@ Set these on Railway, then run the smoke test at the bottom.
 
 - [ ] **Razorpay live mode**: finish KYC, then set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. Add the webhook `https://www.zignalconnect.com/api/razorpay/webhook`. Make one small real payment before the first trial ends.
 - [ ] **Reminders**: the app already sends renewal reminders every hour from inside the running server. For a backup trigger set `CRON_SECRET` and call `/api/cron/reminders` with `Authorization: Bearer <secret>`.
-- [ ] Optional: WhatsApp login codes and reminders (`WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_OTP_TEMPLATE`).
+- [ ] Optional: automatic WhatsApp payment reminders. Follow `docs/WHATSAPP.md`.
+- [ ] Optional: WhatsApp login codes (`WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_OTP_TEMPLATE`).
 - [ ] Have the Terms, Privacy and Refund pages read against how you actually operate (GST, refunds, data).
 
 ## Smoke test on the live site

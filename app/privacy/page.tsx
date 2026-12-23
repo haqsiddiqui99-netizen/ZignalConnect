@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteShell } from "@/components/site-shell";
 import { GRIEVANCE_EMAIL, legalParty } from "@/lib/legal";
+import { whatsAppConfigured } from "@/lib/whatsapp";
 
 export const metadata: Metadata = {
   title: "Privacy",
@@ -14,6 +15,7 @@ export const dynamic = "force-dynamic";
 
 export default function PrivacyPage() {
   const party = legalParty();
+  const whatsApp = whatsAppConfigured();
   return (
     <SiteShell current="/privacy">
       <section className="site-hero">
@@ -51,7 +53,8 @@ export default function PrivacyPage() {
         <p>
           A password reset sends one email to the address on the account, from support@zignalconnect.com. That message
           holds a link, not the password. A new subscriber receives a welcome email with their sign-in email and first
-          password. Renewal emails go out 3 days before the due date and on the due date. Message and WhatsApp are not
+          password. Renewal emails go out 3 days before the due date and on the due date.{" "}
+          {whatsApp ? "A desk can also send payment reminders on WhatsApp." : "Message and WhatsApp are not connected yet."}
           connected yet.
         </p>
         <h2>Sign-in</h2>
@@ -84,9 +87,17 @@ export default function PrivacyPage() {
           <li>Railway hosts the service and the disk that holds the database.</li>
           <li>Resend delivers the emails the desk sends, so it sees the recipient address and the message.</li>
           <li>Razorpay takes the desk fee, and handles the card or UPI details itself.</li>
+          {whatsApp ? (
+            <li>
+              Meta delivers the WhatsApp messages the service sends, so it sees the mobile number and the message. A payment reminder holds
+              the subscriber&apos;s name, plan, amount and due date.
+            </li>
+          ) : null}
         </ul>
         <p>
-          If a text or WhatsApp service is connected later, it will be added to this list before it is used.
+          {whatsApp
+            ? "If a text service is connected later, it will be added to this list before it is used."
+            : "If a text or WhatsApp service is connected later, it will be added to this list before it is used."}
         </p>
         <h2>Your rights</h2>
         <p>

@@ -13,6 +13,7 @@ import { openBill, partPaid } from "@/lib/balance";
 import { allows } from "@/lib/entitlements";
 import { connectionId, formatStamp } from "@/lib/format";
 import { presetReminder } from "@/lib/reminder-text";
+import { whatsAppRemindersReady } from "@/lib/whatsapp";
 import { settleExpiredPromises } from "@/lib/promise-pay";
 import { getSubscriber, listChargeCatalogue, listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans, listDiscountCatalogue, listPayments, listPlans, listReminders } from "@/lib/queries";
 
@@ -141,6 +142,7 @@ export default async function CustomerDetailPage({
                 presets={presets}
                 email={allows(session.productPlan, "emailReminders")}
                 phone={allows(session.productPlan, "sms")}
+                whatsAppSends={whatsAppRemindersReady()}
               />
             ) : (
               <p className="fine">Payment reminders are off for this line. Turn them on from Account, then Edit.</p>
@@ -157,6 +159,8 @@ export default async function CustomerDetailPage({
                     <strong>{reminder.title}</strong>
                     <span className="fine">
                       {formatStamp(reminder.created_at)} · {reminder.channel}
+                      {reminder.wa_status ? ` · ${reminder.wa_status === "failed" ? "not delivered" : reminder.wa_status}` : ""}
+                      {reminder.wa_error ? `. ${reminder.wa_error}` : ""}
                     </span>
                     <p>{reminder.body}</p>
                   </div>

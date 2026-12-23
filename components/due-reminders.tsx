@@ -1,6 +1,6 @@
 "use client";
 
-import { emailDueReminders, noteWhatsAppReminder } from "@/lib/actions";
+import { emailDueReminders, noteWhatsAppReminder, whatsAppDueReminders } from "@/lib/actions";
 import { SubmitButton } from "@/components/submit-button";
 
 /** A plain link, so the browser opens WhatsApp itself and no pop-up blocker gets in the way. */
@@ -32,6 +32,23 @@ export function EmailAllDues({ count, view, q, todo }: { count: number; view: st
       <input type="hidden" name="q" value={q} />
       <input type="hidden" name="todo" value={todo ? "1" : ""} />
       <SubmitButton pendingLabel="Sending…">Email all {count}</SubmitButton>
+    </form>
+  );
+}
+
+/** Shown when the app can send WhatsApp itself. */
+export function WhatsAppAllDues({ count, view, q, todo }: { count: number; view: string; q: string; todo: boolean }) {
+  return (
+    <form
+      action={whatsAppDueReminders}
+      onSubmit={(event) => {
+        if (!window.confirm(`Send a WhatsApp payment reminder to ${count} subscriber${count === 1 ? "" : "s"} now? Meta charges for each message.`)) event.preventDefault();
+      }}
+    >
+      <input type="hidden" name="view" value={view} />
+      <input type="hidden" name="q" value={q} />
+      <input type="hidden" name="todo" value={todo ? "1" : ""} />
+      <SubmitButton pendingLabel="Sending…">WhatsApp all {count}</SubmitButton>
     </form>
   );
 }

@@ -21,6 +21,7 @@ export function ReminderForm({
   presets,
   email,
   phone,
+  whatsAppSends,
 }: {
   customerId: number;
   name: string;
@@ -29,6 +30,8 @@ export function ReminderForm({
   presets: Record<ReminderPreset, ReminderText> | null;
   email: boolean;
   phone: boolean;
+  /** The app is connected to WhatsApp and can send the approved payment reminder itself. */
+  whatsAppSends: boolean;
 }) {
   const [channel, setChannel] = useState("portal");
   const [title, setTitle] = useState("");
@@ -89,7 +92,12 @@ export function ReminderForm({
           </select>
         </label>
         <div className="demo-row">
-          {PRESETS.map((item) =>
+          {whatsapp && whatsAppSends ? (
+            <SubmitButton className="btn primary" name="preset" value="whatsapp" pendingLabel="Sending…">
+              Send payment reminder
+            </SubmitButton>
+          ) : null}
+          {(whatsapp && whatsAppSends ? [] : PRESETS).map((item) =>
             whatsapp ? (
               whatsAppButton(item.value, item.label)
             ) : (
@@ -102,8 +110,9 @@ export function ReminderForm({
       </div>
       {whatsapp ? (
         <p className="fine">
-          Opens WhatsApp with the message ready, from the WhatsApp signed in on this phone or computer. You press Send. A copy is kept on the
-          subscriber portal.
+          {whatsAppSends
+            ? "The payment reminder is sent for you, once a day at most. A custom message opens in your own WhatsApp for you to press Send, because WhatsApp only lets approved wording go automatically."
+            : "Opens WhatsApp with the message ready, from the WhatsApp signed in on this phone or computer. You press Send. A copy is kept on the subscriber portal."}
         </p>
       ) : null}
       <div className="row-2">

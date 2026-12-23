@@ -7,6 +7,7 @@ import { mailConfigured, renewalMail, sendMail, sendMailBatch, type MailJob } fr
 import { settleExpiredDeskPromises, settleExpiredPromises } from "@/lib/promise-pay";
 import { deskMailSettings, getPlatformProfile, getProvider, getSubscriber } from "@/lib/queries";
 import { gstAdded } from "@/lib/tax";
+import { issueWhatsAppReminders } from "@/lib/whatsapp-reminders";
 
 function deskFeeText(fee: number) {
   const added = getPlatformProfile().gstin ? gstAdded(fee) : null;
@@ -276,14 +277,22 @@ export async function runMorningReminders() {
   purgeUnconfirmedDesks();
   await settleExpiredPromises();
   settleExpiredDeskPromises();
-  const providers = many<{ id: number }>("SELECT id FROM providers");
+  const providers = many<{ id: number; name: string; whatsapp_auto: number; product_plan: ProductPlan; closed_at: string }>(
+    "SELECT id, name, whatsapp_auto, product_plan, closed_at FROM providers",
+  );
   let emailed = 0;
   let failed = 0;
+  const whatsapp = { sent: 0, failed: 0, detail: "" };
   for (const provider of providers) {
     const result = await issueRenewalReminders(provider.id);
     const desk = await issueDeskFeeReminders(provider.id);
     emailed += result.emailed + desk.emailed;
     failed += result.failed + desk.failed;
+    if (provider.closed_at || !allows(provider.product_plan, "sms")) continue;
+    const messages = await issueWhatsAppReminders(provider);
+    whatsapp.sent += messages.sent;
+    whatsapp.failed += messages.failed;
+    whatsapp.detail ||= messages.detail;
   }
-  return { emailed, failed };
+  return { emailed, failed, whatsapp };
 }

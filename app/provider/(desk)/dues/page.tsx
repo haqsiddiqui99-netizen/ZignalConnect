@@ -1,15 +1,16 @@
 import Link from "next/link";
-import { emailDueReminders } from "@/lib/actions";
-import { EmailAllDues, WhatsAppRemind } from "@/components/due-reminders";
+import { emailDueReminders, whatsAppDueReminders } from "@/lib/actions";
+import { EmailAllDues, WhatsAppAllDues, WhatsAppRemind } from "@/components/due-reminders";
 import { FilterButton, FilterForm, FilterLink } from "@/components/filter-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
 import { requireRole } from "@/lib/auth";
-import { DUES_PAGE_SIZE, DUE_VIEWS, emailableDues, filterDues, inDueView, isDueView, listDues, sentToday, type DueRow } from "@/lib/dues";
+import { DUES_PAGE_SIZE, DUE_VIEWS, emailableDues, filterDues, inDueView, isDueView, listDues, sentToday, whatsAppableDues, type DueRow } from "@/lib/dues";
 import { allows } from "@/lib/entitlements";
 import { dueLabel, formatDate, formatInr, formatStamp } from "@/lib/format";
 import { lineStatusLabel } from "@/lib/line-status";
 import { mailConfigured } from "@/lib/mail";
+import { whatsAppRemindersReady } from "@/lib/whatsapp";
 import { settleExpiredPromises } from "@/lib/promise-pay";
 
 export const metadata = { title: "Payments due" };
@@ -36,6 +37,14 @@ function Hold({ row }: { row: DueRow }) {
   );
 }
 
+const WHATSAPP_LABEL: Record<string, string> = {
+  "": "WhatsApp opened",
+  sending: "WhatsApp sending",
+  sent: "WhatsApp sent",
+  delivered: "WhatsApp delivered",
+  read: "WhatsApp read",
+};
+
 export default async function PaymentsDuePage({
   searchParams,
 }: {
@@ -56,6 +65,8 @@ export default async function PaymentsDuePage({
   const rows = shown.slice(start, start + DUES_PAGE_SIZE);
   const mailReady = mailConfigured() && allows(session.productPlan, "emailReminders");
   const whatsappReady = allows(session.productPlan, "sms");
+  const whatsappSends = whatsappReady && whatsAppRemindersReady();
+  const toWhatsApp = whatsappSends ? whatsAppableDues(shown).length : 0;
   const toEmail = mailReady ? emailableDues(shown).length : 0;
 
   function href(next: { view?: string; page?: number }) {
@@ -75,11 +86,17 @@ export default async function PaymentsDuePage({
         <div>
           <h1>Payments due</h1>
           <p>
-            Remind every subscriber from here. WhatsApp opens with the message ready, and it goes from the WhatsApp signed in on this phone or computer
-            once you press Send.
+            {whatsappSends
+              ? "Remind every subscriber from here, by WhatsApp or email. Each person gets at most one of each in a day."
+              : "Remind every subscriber from here. WhatsApp opens with the message ready, and it goes from the WhatsApp signed in on this phone or computer once you press Send."}
           </p>
         </div>
-        {toEmail > 0 ? <EmailAllDues count={toEmail} view={view} q={q} todo={todo} /> : null}
+        {toEmail > 0 || toWhatsApp > 0 ? (
+          <div className="demo-row">
+            {toWhatsApp > 0 ? <WhatsAppAllDues count={toWhatsApp} view={view} q={q} todo={todo} /> : null}
+            {toEmail > 0 ? <EmailAllDues count={toEmail} view={view} q={q} todo={todo} /> : null}
+          </div>
+        ) : null}
       </header>
       <Banner error={params.error} notice={params.notice} />
       <section className="stats dues-stats" aria-label="Payments due summary">
@@ -153,9 +170,14 @@ export default async function PaymentsDuePage({
                       </div>
                     </td>
                     <td className="fine">
-                      {row.whatsappAt ? <div>WhatsApp opened {formatStamp(row.whatsappAt)}</div> : null}
+                      {row.whatsappAt ? (
+                        <div>
+                          {WHATSAPP_LABEL[row.whatsappStatus] ?? "WhatsApp sent"} {formatStamp(row.whatsappAt)}
+                        </div>
+                      ) : null}
+                      {row.whatsappStatus === "failed" ? <div className="due-failed">WhatsApp not delivered. {row.whatsappError}</div> : null}
                       {row.emailAt ? <div>Emailed {formatStamp(row.emailAt)}</div> : null}
-                      {!row.whatsappAt && !row.emailAt ? "None yet" : null}
+                      {!row.whatsappAt && !row.emailAt && row.whatsappStatus !== "failed" ? "None yet" : null}
                     </td>
                     <td>
                       {row.hold ? (
@@ -164,10 +186,23 @@ export default async function PaymentsDuePage({
                         </span>
                       ) : (
                         <div className="due-actions">
-                          {!whatsappReady ? null : row.whatsappLink ? (
-                            <WhatsAppRemind id={row.id} href={row.whatsappLink} name={row.name} again={sentToday(row.whatsappAt)} />
-                          ) : (
+                          {!whatsappReady ? null : !row.whatsappLink ? (
                             <span className="fine">No valid mobile</span>
+                          ) : !whatsappSends ? (
+                            <WhatsAppRemind id={row.id} href={row.whatsappLink} name={row.name} again={sentToday(row.whatsappAt)} />
+                          ) : sentToday(row.whatsappAt) ? (
+                            <span className="fine">WhatsApp today</span>
+                          ) : (
+                            <form action={whatsAppDueReminders}>
+                              <input type="hidden" name="customer_id" value={row.id} />
+                              <input type="hidden" name="view" value={view} />
+                              <input type="hidden" name="q" value={q} />
+                              <input type="hidden" name="todo" value={todo ? "1" : ""} />
+                              <input type="hidden" name="page" value={page} />
+                              <SubmitButton className="btn small primary" pendingLabel="Sending…">
+                                WhatsApp
+                              </SubmitButton>
+                            </form>
                           )}
                           {!mailReady || !row.email ? null : sentToday(row.emailAt) ? (
                             <span className="fine">Emailed today</span>

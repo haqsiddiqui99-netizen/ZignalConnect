@@ -10,7 +10,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 11;
+const SCHEMA = 12;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -290,6 +290,12 @@ function migrate(db: DatabaseSync) {
     db.exec("ALTER TABLE reminders ADD COLUMN stage TEXT NOT NULL DEFAULT ''");
     db.exec("ALTER TABLE reminders ADD COLUMN cycle_date TEXT NOT NULL DEFAULT ''");
   }
+  if (!columnNames(db, "reminders").has("wa_status")) {
+    db.exec("ALTER TABLE reminders ADD COLUMN wa_id TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE reminders ADD COLUMN wa_error TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE reminders ADD COLUMN wa_status TEXT NOT NULL DEFAULT ''");
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_reminder_wa ON reminders(wa_id) WHERE wa_id != ''");
   db.exec(`
     CREATE TABLE IF NOT EXISTS complaints (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1145,6 +1151,7 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
       if (!providerColumns.has(name)) db.exec(`ALTER TABLE providers ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
     }
     if (!providerColumns.has("otp_via")) db.exec("ALTER TABLE providers ADD COLUMN otp_via TEXT NOT NULL DEFAULT 'email'");
+    if (!providerColumns.has("whatsapp_auto")) db.exec("ALTER TABLE providers ADD COLUMN whatsapp_auto INTEGER NOT NULL DEFAULT 0");
     if (!providerColumns.has("agent_name")) db.exec("ALTER TABLE providers ADD COLUMN agent_name TEXT NOT NULL DEFAULT ''");
     if (!providerColumns.has("agent_rate")) db.exec("ALTER TABLE providers ADD COLUMN agent_rate INTEGER NOT NULL DEFAULT 0");
   }

@@ -133,6 +133,9 @@ export type Reminder = {
   channel: string;
   stage: string;
   cycle_date: string;
+  /** Empty unless the app itself sent it on WhatsApp: sending, sent, delivered, read, or failed. */
+  wa_status: string;
+  wa_error: string;
 };
 
 export type Complaint = {
@@ -184,6 +187,7 @@ export type ProviderRecord = {
   reminder_soon_body: string;
   reminder_due_title: string;
   reminder_due_body: string;
+  whatsapp_auto: number;
   billing_term: string;
   line_kind: string;
   line_host: string;

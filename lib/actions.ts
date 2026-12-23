@@ -37,8 +37,9 @@ import {
 } from "@/lib/format";
 import { problemOnPage, type FormProblem } from "@/lib/form-problem";
 import { confirmEmailMail, deskWelcomeMail, isPasswordVia, loginCodeMail, mailConfigured, offerMail, passwordResetMail, renewalMail, sendMail, sendMailBatch, siteOrigin, welcomeMail } from "@/lib/mail";
-import { presetReminder, reminderProblem, whatsAppLink } from "@/lib/reminder-text";
-import { sendWhatsAppCode } from "@/lib/whatsapp";
+import { presetReminder, reminderProblem, whatsAppLink, whatsAppReminderValues } from "@/lib/reminder-text";
+import { sendWhatsAppCode, whatsAppRemindersReady } from "@/lib/whatsapp";
+import { dueJob, sendWhatsAppReminders } from "@/lib/whatsapp-reminders";
 import { deskClosedMessage, latestQuitDate, settleDesk } from "@/lib/desk-close";
 import { hashPassword, newSubscriberPassword, verifyPassword } from "@/lib/password";
 import { addHit, clearHits, clientIp, HOUR, isBlocked, MINUTE } from "@/lib/rate-limit";
@@ -65,7 +66,7 @@ import { nextDeskFeeDate, postDeskWelcome, postOnboardingMessage, sendDeskNote }
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { blankChargeAmount, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { applyPayment, openBill, withReceived } from "@/lib/balance";
-import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder } from "@/lib/dues";
+import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { paymentSource, readPaymentWorkbook } from "@/lib/payment-book";
 import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listOpenDesks, listCustomerDiscounts, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
@@ -1401,14 +1402,23 @@ export async function sendReminder(formData: FormData) {
   if (!["portal", "email", "sms", "whatsapp"].includes(channel)) {
     go(`/provider/subscriber/${id}`, { error: "Choose where the reminder should go." });
   }
-  if (channel === "whatsapp") {
+  if (channel === "whatsapp" && (readText(formData, "preset") !== "whatsapp" || !whatsAppRemindersReady())) {
     go(`/provider/subscriber/${id}`, { tab: "reminders", error: "Nothing was sent. Use one of the WhatsApp buttons to open the message." });
   }
 
   const preset = readText(formData, "preset");
   const { balance } = openBill(current);
-  if ((preset === "upcoming" || preset === "overdue") && balance <= 0) {
+  if ((preset === "upcoming" || preset === "overdue" || channel === "whatsapp") && balance <= 0) {
     go(`/provider/subscriber/${id}`, { tab: "reminders", error: "Nothing is left to pay on this bill." });
+  }
+  if (channel === "whatsapp") {
+    const dueOn = isDate(current.promise_on) && current.promise_on >= todayISO() ? current.promise_on : current.renew_date;
+    const values = whatsAppReminderValues({ name: current.name, isp: session.brandName, balance, plan: current.plan_name, dueOn });
+    const result = await sendWhatsAppReminders([{ customerId: id, mobile: current.mobile, title: "Payment reminder", values }]);
+    refresh();
+    if (result.skipped) go(`/provider/subscriber/${id}`, { tab: "reminders", error: "A WhatsApp reminder already went to this subscriber today." });
+    if (!result.sent) go(`/provider/subscriber/${id}`, { tab: "reminders", error: `The WhatsApp reminder was not sent. ${result.detail}` });
+    go(`/provider/subscriber/${id}`, { tab: "reminders", notice: `WhatsApp reminder sent to ${current.mobile}.` });
   }
   const custom = preset !== "upcoming" && preset !== "overdue";
   const message = custom
@@ -1471,11 +1481,8 @@ export async function noteWhatsAppReminder(customerId: number) {
   refresh();
 }
 
-/** One "email all" click sends at most this many, so the page answers in reasonable time. */
-const DUE_EMAILS_PER_CLICK = 500;
-
-export async function emailDueReminders(formData: FormData) {
-  const session = await requireRole("admin");
+/** The people a Payments due button acts on: one subscriber, or everyone the current filter shows. */
+function readDueList(formData: FormData, session: { providerId: number; brandName: string }) {
   const only = Number(formData.get("customer_id") || 0);
   const viewText = readText(formData, "view");
   const view = isDueView(viewText) ? viewText : "all";
@@ -1488,13 +1495,46 @@ export async function emailDueReminders(formData: FormData) {
     ...(todo ? { todo: "1" } : {}),
     ...(page && page !== "1" ? { page } : {}),
   };
+  const rows = () =>
+    only ? listDues(session.providerId, session.brandName, only) : filterDues(listDues(session.providerId, session.brandName), { view, q, todo });
+  return { only, back, rows };
+}
+
+/** One "WhatsApp all" click sends at most this many, so the page answers in reasonable time. */
+const DUE_WHATSAPPS_PER_CLICK = 200;
+
+export async function whatsAppDueReminders(formData: FormData) {
+  const session = await requireRole("admin");
+  const { only, back, rows } = readDueList(formData, session);
+  if (!allows(session.productPlan, "sms")) go("/provider/dues", { ...back, error: "This desk plan does not include WhatsApp reminders." });
+  if (!whatsAppRemindersReady()) go("/provider/dues", { ...back, error: "Automatic WhatsApp is not connected yet, so no reminder was sent." });
+  const ready = whatsAppableDues(rows());
+  if (ready.length === 0) {
+    go("/provider/dues", { ...back, error: "Nobody here needs a WhatsApp. They were reminded today, their mobile is not valid, or their reminder is on hold." });
+  }
+  const batch = ready.slice(0, DUE_WHATSAPPS_PER_CLICK);
+  const { sent, failed, detail } = await sendWhatsAppReminders(batch.map((row) => dueJob(row, session.brandName)));
+  refresh();
+  const left = ready.length - batch.length;
+  const parts = [
+    sent > 0 ? (only ? `WhatsApp reminder sent to ${batch[0].name}.` : `${sent} WhatsApp reminder${sent === 1 ? "" : "s"} sent.`) : "",
+    failed > 0 ? `${only ? "The WhatsApp reminder" : failed} could not be sent. ${detail}` : "",
+    sent === 0 && failed === 0 ? "They were already reminded on WhatsApp today." : "",
+    left > 0 && sent > 0 ? `${left} still to send. Click again for the next group.` : "",
+  ].filter(Boolean);
+  go("/provider/dues", { ...back, [sent > 0 ? "notice" : "error"]: parts.join(" ") });
+}
+
+/** One "email all" click sends at most this many, so the page answers in reasonable time. */
+const DUE_EMAILS_PER_CLICK = 500;
+
+export async function emailDueReminders(formData: FormData) {
+  const session = await requireRole("admin");
+  const { only, back, rows: listed } = readDueList(formData, session);
   if (!allows(session.productPlan, "emailReminders")) go("/provider/dues", { ...back, error: "This desk plan does not include email reminders." });
   if (!mailConfigured()) go("/provider/dues", { ...back, error: "Email is not connected yet, so no reminder was sent." });
 
-  const rows = only
-    ? listDues(session.providerId, session.brandName, only)
-    : filterDues(listDues(session.providerId, session.brandName), { view, q, todo });
-  const ready = emailableDues(rows);
+  const ready = emailableDues(listed());
   if (ready.length === 0) go("/provider/dues", { ...back, error: "Nobody here needs an email. They were emailed today, or their reminder is on hold." });
   const batch = ready.slice(0, DUE_EMAILS_PER_CLICK);
   const results = await sendMailBatch(
@@ -4100,6 +4140,10 @@ export async function saveReminderMessages(formData: FormData) {
     dueBody,
     session.providerId,
   );
+  // Only when the switch was on the page, so saving without it never turns the daily WhatsApp off.
+  if (formData.has("whatsapp_auto")) {
+    run("UPDATE providers SET whatsapp_auto = ? WHERE id = ?", readText(formData, "whatsapp_auto") === "1" ? 1 : 0, session.providerId);
+  }
   refresh();
   go("/provider/settings", { notice: "Reminder messages saved. A line that is already paid does not receive one." });
 }

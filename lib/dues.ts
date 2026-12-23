@@ -41,7 +41,11 @@ export type DueRow = {
   partPaid: number;
   balance: number;
   hold: DueHold;
+  /** When WhatsApp last carried a reminder. Empty when the last one failed. */
   whatsappAt: string;
+  /** How: "" is opened by staff to send themselves; otherwise the app sent it, and this is Meta's latest word. */
+  whatsappStatus: string;
+  whatsappError: string;
   emailAt: string;
   title: string;
   body: string;
@@ -120,12 +124,13 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
     many<{ id: number }>("SELECT customer_id AS id FROM upi_claims WHERE provider_id = ? AND status = 'pending'", providerId).map((row) => row.id),
   );
   const sent = new Map(
-    many<{ id: number; channel: string; at: string }>(
-      `SELECT customer_id AS id, channel, MAX(created_at) AS at FROM reminders
+    // The newest row of each channel. SQLite takes the other columns from the row that holds the MAX.
+    many<{ id: number; channel: string; at: string; status: string; error: string }>(
+      `SELECT customer_id AS id, channel, MAX(id) AS last, created_at AS at, wa_status AS status, wa_error AS error FROM reminders
        WHERE channel IN ('whatsapp', 'email') AND stage NOT IN ('onboard', 'custom') AND customer_id ${scope}
        GROUP BY customer_id, channel`,
       ...params,
-    ).map((row) => [`${row.id}:${row.channel}`, row.at]),
+    ).map((row) => [`${row.id}:${row.channel}`, row]),
   );
 
   const rows: DueRow[] = [];
@@ -152,6 +157,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
       partPaid,
       down: person.status === "disconnected",
     });
+    const whatsapp = sent.get(`${person.id}:whatsapp`);
     rows.push({
       id: person.id,
       name: person.name,
@@ -167,8 +173,10 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
       partPaid,
       balance,
       hold,
-      whatsappAt: sent.get(`${person.id}:whatsapp`) ?? "",
-      emailAt: sent.get(`${person.id}:email`) ?? "",
+      whatsappAt: whatsapp && whatsapp.status !== "failed" ? whatsapp.at : "",
+      whatsappStatus: whatsapp?.status ?? "",
+      whatsappError: whatsapp?.error ?? "",
+      emailAt: sent.get(`${person.id}:email`)?.at ?? "",
       title: message.title,
       body: message.body,
       whatsappLink: hold ? "" : whatsAppLink(person.mobile, message.whatsapp),
@@ -199,11 +207,16 @@ export function emailableDues(rows: DueRow[]) {
   return rows.filter((row) => !row.hold && row.email && !sentToday(row.emailAt));
 }
 
+/** The people a "WhatsApp all" click reaches: reminders allowed, a valid mobile, and no WhatsApp yet today. */
+export function whatsAppableDues(rows: DueRow[]) {
+  return rows.filter((row) => row.whatsappLink && !sentToday(row.whatsappAt));
+}
+
 /** Keeps the reminder in the subscriber's history and portal. A second WhatsApp tap on the same day adds nothing. */
 export function recordDueReminder(row: DueRow, channel: "whatsapp" | "email") {
   if (
     channel === "whatsapp" &&
-    one("SELECT id FROM reminders WHERE customer_id = ? AND channel = 'whatsapp' AND stage <> 'custom' AND substr(created_at, 1, 10) = ?", row.id, todayISO())
+    one("SELECT id FROM reminders WHERE customer_id = ? AND channel = 'whatsapp' AND stage <> 'custom' AND wa_status <> 'failed' AND substr(created_at, 1, 10) = ?", row.id, todayISO())
   ) {
     return;
   }
