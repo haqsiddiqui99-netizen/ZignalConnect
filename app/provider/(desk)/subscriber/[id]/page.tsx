@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { resetPortalPassword } from "@/lib/actions";
+import { BillingHistory } from "@/components/billing-history";
 import { KeepForm } from "@/components/keep-form";
 import { ReminderForm } from "@/components/reminder-form";
 import { SubscriberBilling } from "@/components/subscriber-billing";
@@ -10,6 +11,7 @@ import { SubmitButton } from "@/components/submit-button";
 import { Banner, StatusPill } from "@/components/ui";
 import { requireRole } from "@/lib/auth";
 import { openBill, partPaid } from "@/lib/balance";
+import { listBillingChanges } from "@/lib/billing-history";
 import { allows } from "@/lib/entitlements";
 import { connectionId, formatStamp } from "@/lib/format";
 import { presetReminder } from "@/lib/reminder-text";
@@ -25,6 +27,8 @@ const TABS = [
   { id: "reminders", label: "Reminders" },
   { id: "password", label: "Password reset" },
 ] as const;
+
+const HISTORY_SHOWN = 20;
 
 type Tab = (typeof TABS)[number]["id"];
 
@@ -46,7 +50,7 @@ export default async function CustomerDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; notice?: string; tab?: string; line?: string; edit?: string; view?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; tab?: string; line?: string; edit?: string; view?: string; history?: string }>;
 }) {
   const session = await requireRole("admin");
   const { id } = await params;
@@ -69,6 +73,9 @@ export default async function CustomerDetailPage({
   const extraPlans = billing ? listCustomerExtraPlans(person.id) : [];
   const chargeOptions = tab === "plans" ? listChargeCatalogue(session.providerId) : [];
   const offerOptions = tab === "plans" ? listDiscountCatalogue(session.providerId) : [];
+  const allHistory = query.history === "all";
+  // One more than is shown, to know whether there are older ones.
+  const history = tab === "plans" ? listBillingChanges(person.id, allHistory ? 1000 : HISTORY_SHOWN + 1) : [];
   const invoiceView = query.view === "closed" ? "closed" : "open";
 
   return (
@@ -126,6 +133,12 @@ export default async function CustomerDetailPage({
           line={query.line ?? ""}
           part={tab}
           view={invoiceView}
+        />
+      ) : null}
+      {tab === "plans" ? (
+        <BillingHistory
+          changes={allHistory ? history : history.slice(0, HISTORY_SHOWN)}
+          more={!allHistory && history.length > HISTORY_SHOWN ? `/provider/subscriber/${person.id}?tab=plans&history=all` : ""}
         />
       ) : null}
       {tab === "reminders" ? (

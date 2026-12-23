@@ -1,4 +1,4 @@
-import { addDays, addMonths } from "@/lib/format";
+import { addDays, addMonths, isDate } from "@/lib/format";
 
 export const BILL_CYCLES = [
   { value: "weekly", label: "Weekly", months: 0, days: 7, advance: "one week" },
@@ -82,6 +82,12 @@ export function renewalAfterInstallation(installation: string, cycle: string) {
   const item = billCycleOf(cycle);
   if (item.days > 0) return addDays(installation, item.days);
   return addMonths(installation, item.months || 1);
+}
+
+/** Editing a plan keeps its renewal date, which payments have moved on, unless the activation date or the cycle changes. */
+export function renewalAfterEdit(current: { activated: string; cycle: string; renews: string }, activated: string, cycle: string) {
+  if (isDate(current.renews) && current.activated === activated && current.cycle === cycle) return current.renews;
+  return renewalAfterInstallation(activated, cycle);
 }
 
 export function nextRenewalDate(currentRenew: string, today: string, cycle: string) {

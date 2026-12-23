@@ -518,6 +518,7 @@ export function SubscriberBilling({
                       <PlanTerm
                         frequency={planCycle}
                         activated={person.installation_date}
+                        renewal={person.renew_date}
                         amount={
                           <label className="field">
                             <span>Amount (₹)</span>
@@ -571,6 +572,7 @@ export function SubscriberBilling({
               <PlanTerm
                 frequency={plan.bill_cycle}
                 activated={plan.activated_on || person.installation_date}
+                renewal={plan.renews_on || person.renew_date}
                 amount={
                   <label className="field">
                     <span>Amount (₹)</span>

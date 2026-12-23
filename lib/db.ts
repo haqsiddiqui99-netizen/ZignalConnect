@@ -10,7 +10,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 12;
+const SCHEMA = 13;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -521,6 +521,19 @@ function ensureReceiptSchema(db: DatabaseSync) {
   if (chargeColumns.size > 0 && !chargeColumns.has("activated_on")) {
     db.exec("ALTER TABLE customer_charges ADD COLUMN activated_on TEXT NOT NULL DEFAULT ''");
   }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS billing_changes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      changed_by TEXT NOT NULL,
+      item TEXT NOT NULL,
+      name TEXT NOT NULL,
+      action TEXT NOT NULL CHECK(action IN ('added', 'changed', 'removed')),
+      fields TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_billing_changes_customer ON billing_changes(customer_id, id);
+  `);
   db.exec(`
     CREATE TABLE IF NOT EXISTS customer_discounts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
