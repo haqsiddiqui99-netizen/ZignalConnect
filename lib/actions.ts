@@ -37,6 +37,7 @@ import {
 } from "@/lib/format";
 import { problemOnPage, type FormProblem } from "@/lib/form-problem";
 import { confirmEmailMail, deskWelcomeMail, isPasswordVia, loginCodeMail, mailConfigured, offerMail, passwordResetMail, renewalMail, sendMail, sendMailBatch, siteOrigin, welcomeMail } from "@/lib/mail";
+import { presetReminder, reminderProblem, whatsAppLink } from "@/lib/reminder-text";
 import { sendWhatsAppCode } from "@/lib/whatsapp";
 import { deskClosedMessage, latestQuitDate, settleDesk } from "@/lib/desk-close";
 import { hashPassword, newSubscriberPassword, verifyPassword } from "@/lib/password";
@@ -64,7 +65,7 @@ import { nextDeskFeeDate, postDeskWelcome, postOnboardingMessage, sendDeskNote }
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { blankChargeAmount, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { applyPayment, openBill, withReceived } from "@/lib/balance";
-import { emailableDues, filterDues, isDueView, listDues, recordDueReminder } from "@/lib/dues";
+import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder } from "@/lib/dues";
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { paymentSource, readPaymentWorkbook } from "@/lib/payment-book";
 import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listOpenDesks, listCustomerDiscounts, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
@@ -1400,30 +1401,22 @@ export async function sendReminder(formData: FormData) {
   if (!["portal", "email", "sms", "whatsapp"].includes(channel)) {
     go(`/provider/subscriber/${id}`, { error: "Choose where the reminder should go." });
   }
+  if (channel === "whatsapp") {
+    go(`/provider/subscriber/${id}`, { tab: "reminders", error: "Nothing was sent. Use one of the WhatsApp buttons to open the message." });
+  }
 
   const preset = readText(formData, "preset");
   const { balance } = openBill(current);
   if ((preset === "upcoming" || preset === "overdue") && balance <= 0) {
     go(`/provider/subscriber/${id}`, { tab: "reminders", error: "Nothing is left to pay on this bill." });
   }
-  let title = "";
-  let body = "";
-  if (preset === "upcoming") {
-    title = "Renewal coming up";
-    body = `${current.plan_name} renews on ${formatDate(current.renew_date)}. Amount due is ${formatInr(balance)}.`;
-  } else if (preset === "overdue") {
-    title = "Payment overdue";
-    body = `The renewal dated ${formatDate(current.renew_date)} is still open. Please pay ${formatInr(balance)} to keep ${current.plan_name} current.`;
-  } else {
-    title = readText(formData, "title");
-    body = readText(formData, "body");
-    if (title.length < 3 || body.length < 3) {
-      go(`/provider/subscriber/${id}`, { error: "A custom reminder needs a title and a message." });
-    }
-  }
-  if (title.length > 80 || body.length > 400) {
-    go(`/provider/subscriber/${id}`, { error: "That reminder is too long." });
-  }
+  const custom = preset !== "upcoming" && preset !== "overdue";
+  const message = custom
+    ? { title: readText(formData, "title"), body: readText(formData, "body") }
+    : presetReminder(preset, { plan: current.plan_name, renewDate: current.renew_date, balance });
+  const problem = reminderProblem(message);
+  if (problem) go(`/provider/subscriber/${id}`, { tab: "reminders", error: problem });
+  const { title, body } = message;
 
   if (channel === "email") {
     if (!mailConfigured()) go(`/provider/subscriber/${id}`, { error: "Email is not connected yet, so the reminder was not sent." });
@@ -1432,24 +1425,40 @@ export async function sendReminder(formData: FormData) {
     if (!mailed.ok) go(`/provider/subscriber/${id}`, { error: "The reminder email could not be sent." });
   }
 
-  run(
-    "INSERT INTO reminders (customer_id, title, body, created_at, channel) VALUES (?, ?, ?, ?, ?)",
-    id,
-    title,
-    body,
-    nowStamp(),
-    channel === "email" ? "email" : channel,
-  );
+  recordReminder(id, message, channel, custom);
   refresh();
   const delivery =
     channel === "email"
       ? `Reminder emailed to ${current.email}. A copy is on the subscriber portal.`
       : channel === "portal"
         ? "Reminder is on the subscriber portal."
-        : channel === "whatsapp"
-          ? "Automatic WhatsApp is not connected yet, so this reminder is only on the subscriber portal. To send it from your own WhatsApp, open Payments due."
-          : "Message is not connected yet, so this reminder is only on the subscriber portal.";
-  go(`/provider/subscriber/${id}`, { notice: delivery });
+        : "Message is not connected yet, so this reminder is only on the subscriber portal.";
+  go(`/provider/subscriber/${id}`, { tab: "reminders", notice: delivery });
+}
+
+/** Staff opened a WhatsApp message from the Reminders tab. Opening the same one again that day adds nothing. */
+export async function noteWhatsAppMessage(customerId: number, preset: string, title: string, body: string) {
+  const session = await requireRole("admin");
+  if (!Number.isInteger(customerId) || !allows(session.productPlan, "sms")) return;
+  const current = getSubscriber(customerId, session.providerId);
+  if (!current?.reminders || !whatsAppLink(current.mobile, "")) return;
+  const custom = preset !== "upcoming" && preset !== "overdue";
+  const { balance } = openBill(current);
+  if (!custom && balance <= 0) return;
+  const message = custom
+    ? { title: String(title ?? "").trim(), body: String(body ?? "").trim() }
+    : presetReminder(preset, { plan: current.plan_name, renewDate: current.renew_date, balance });
+  if (reminderProblem(message)) return;
+  const already = one(
+    "SELECT id FROM reminders WHERE customer_id = ? AND channel = 'whatsapp' AND title = ? AND body = ? AND substr(created_at, 1, 10) = ?",
+    customerId,
+    message.title,
+    message.body,
+    todayISO(),
+  );
+  if (already) return;
+  recordReminder(customerId, message, "whatsapp", custom);
+  refresh();
 }
 
 /** Staff tapped the WhatsApp button. The app cannot see whether they pressed Send, so this records only that it was opened. */

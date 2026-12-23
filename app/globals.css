@@ -878,7 +878,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--forest); bo
 .filters > .form-problem, .promise-row .form-problem { flex: 0 0 100%; }
 .promise-row:has(.form-problem) { flex-wrap: wrap; }
 /* An earlier "Saved" message no longer describes the page once a form on it has a problem. */
-.app-main:has(.form-problem) .banner.good { display: none; }
+.app-main:has(.form-problem) > .banner.good { display: none; }
 .form-actions {
   display: flex;
   align-items: center;

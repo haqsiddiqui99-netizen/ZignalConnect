@@ -1,7 +1,7 @@
 // Runs the dues list against sample data in the current folder. Run by dues.test.mjs, which reads the JSON it prints.
 const { getDb } = await import("../lib/db.ts");
 const { addDays, todayISO, nowStamp } = await import("../lib/format.ts");
-const { listDues, filterDues, emailableDues, recordDueReminder } = await import("../lib/dues.ts");
+const { listDues, filterDues, emailableDues, recordDueReminder, recordReminder } = await import("../lib/dues.ts");
 
 const db = getDb();
 const desk = db.prepare("SELECT id FROM providers WHERE name = 'Lumen Fibre'").get().id;
@@ -34,6 +34,11 @@ const find = (list, id) => list.find((row) => row.id === id);
 recordDueReminder(find(rows, ids.overdue), "whatsapp");
 recordDueReminder(find(rows, ids.overdue), "whatsapp");
 recordDueReminder(find(rows, ids.today), "email");
+// Typed messages are about anything, so they must not count as asking for payment.
+const typed = { title: "Visit booked", body: "We will be there at 5 pm." };
+recordReminder(ids.part, typed, "email", true);
+recordReminder(ids.part, typed, "whatsapp", true);
+recordReminder(ids.part, typed, "whatsapp", true);
 const after = listDues(desk, "Lumen & Co");
 const nameOf = (row) => names.find((name) => ids[name] === row.id);
 console.log(
@@ -46,6 +51,8 @@ console.log(
     views: Object.fromEntries(["overdue", "today", "soon"].map((view) => [view, filterDues(rows, { view }).map(nameOf)])),
     emailable: emailableDues(after).map(nameOf),
     todo: filterDues(after, { view: "all", todo: true }).map(nameOf),
-    whatsappNotes: db.prepare("SELECT COUNT(*) AS n FROM reminders WHERE channel = 'whatsapp'").get().n,
+    whatsappNotes: db.prepare("SELECT COUNT(*) AS n FROM reminders WHERE channel = 'whatsapp' AND stage <> 'custom'").get().n,
+    typedNotes: db.prepare("SELECT COUNT(*) AS n FROM reminders WHERE stage = 'custom'").get().n,
+    partAfter: after.find((row) => row.id === ids.part),
   }),
 );

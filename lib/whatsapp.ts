@@ -6,13 +6,6 @@ function digits(phone: string) {
   return raw;
 }
 
-/** A link that opens WhatsApp with the message typed in, for staff to send themselves. Empty when the number cannot be used. */
-export function whatsAppLink(phone: string, text: string) {
-  const local = phone.replace(/\D/g, "").replace(/^(?:0|91)(?=\d{10}$)/, "");
-  if (!/^[6-9]\d{9}$/.test(local)) return "";
-  return `https://wa.me/91${local}?text=${encodeURIComponent(text)}`;
-}
-
 export function whatsAppConfigured() {
   return Boolean(process.env.WHATSAPP_TOKEN?.trim() && process.env.WHATSAPP_PHONE_ID?.trim());
 }

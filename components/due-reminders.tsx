@@ -1,12 +1,10 @@
 "use client";
 
-import { useTransition } from "react";
 import { emailDueReminders, noteWhatsAppReminder } from "@/lib/actions";
 import { SubmitButton } from "@/components/submit-button";
 
 /** A plain link, so the browser opens WhatsApp itself and no pop-up blocker gets in the way. */
 export function WhatsAppRemind({ id, href, name, again }: { id: number; href: string; name: string; again: boolean }) {
-  const [, startTransition] = useTransition();
   return (
     <a
       className={again ? "btn small" : "btn small primary"}
@@ -14,7 +12,8 @@ export function WhatsAppRemind({ id, href, name, again }: { id: number; href: st
       target="_blank"
       rel="noopener noreferrer"
       aria-label={`Remind ${name} on WhatsApp`}
-      onClick={() => startTransition(() => noteWhatsAppReminder(id))}
+      // Leaving for WhatsApp can cut this request off. The message still opens, so a missed note is not an error.
+      onClick={() => void noteWhatsAppReminder(id).catch(() => {})}
     >
       {again ? "Open again" : "WhatsApp"}
     </a>

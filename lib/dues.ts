@@ -9,7 +9,7 @@ import {
   type CustomerExtraPlan,
   type Subscriber,
 } from "@/lib/queries";
-import { whatsAppLink } from "@/lib/whatsapp";
+import { whatsAppLink, whatsAppText } from "@/lib/reminder-text";
 
 export const DUE_AHEAD_DAYS = 7;
 export const DUES_PAGE_SIZE = 50;
@@ -70,7 +70,7 @@ function dueMessage(input: { name: string; isp: string; plan: string; dueOn: str
     ask = `Your payment of ${amount} for ${input.plan} was due on ${date} and is still open.${received} Please pay now to ${input.down ? "restore" : "keep"} your connection${input.down ? "" : " running"}.`;
   }
   const body = `${ask} If you have already paid, please ignore this message.`;
-  return { title, body, whatsapp: `Hello ${input.name},\n\n${body}\n\nThank you,\n${input.isp}` };
+  return { title, body, whatsapp: whatsAppText(input.name, body, input.isp) };
 }
 
 function byCustomer<T extends { customer_id: number }>(rows: T[]) {
@@ -122,7 +122,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
   const sent = new Map(
     many<{ id: number; channel: string; at: string }>(
       `SELECT customer_id AS id, channel, MAX(created_at) AS at FROM reminders
-       WHERE channel IN ('whatsapp', 'email') AND stage <> 'onboard' AND customer_id ${scope}
+       WHERE channel IN ('whatsapp', 'email') AND stage NOT IN ('onboard', 'custom') AND customer_id ${scope}
        GROUP BY customer_id, channel`,
       ...params,
     ).map((row) => [`${row.id}:${row.channel}`, row.at]),
@@ -203,7 +203,7 @@ export function emailableDues(rows: DueRow[]) {
 export function recordDueReminder(row: DueRow, channel: "whatsapp" | "email") {
   if (
     channel === "whatsapp" &&
-    one("SELECT id FROM reminders WHERE customer_id = ? AND channel = 'whatsapp' AND substr(created_at, 1, 10) = ?", row.id, todayISO())
+    one("SELECT id FROM reminders WHERE customer_id = ? AND channel = 'whatsapp' AND stage <> 'custom' AND substr(created_at, 1, 10) = ?", row.id, todayISO())
   ) {
     return;
   }
@@ -214,5 +214,20 @@ export function recordDueReminder(row: DueRow, channel: "whatsapp" | "email") {
     row.body,
     nowStamp(),
     channel,
+  );
+}
+
+/** Keeps a reminder sent from the Reminders tab. A typed message can be about anything, so Payments due does not count it as asking for payment. */
+export function recordReminder(customerId: number, message: { title: string; body: string }, channel: string, custom: boolean) {
+  run(
+    "INSERT INTO reminders (customer_id, title, body, created_at, channel, stage, cycle_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    customerId,
+    message.title,
+    message.body,
+    nowStamp(),
+    channel,
+    custom ? "custom" : "",
+    // A staged reminder is unique per cycle date. The exact time lets any number of typed messages through.
+    custom ? `${new Date().toISOString()}-${Math.random().toString(36).slice(2, 8)}` : "",
   );
 }

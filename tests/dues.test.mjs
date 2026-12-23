@@ -67,3 +67,9 @@ test("someone reminded today is not emailed twice, and drops off the to-do list"
   assert.deepEqual([...out.todo].sort(), ["part", "promised"]);
   assert.equal(out.whatsappNotes, 1);
 });
+
+test("a typed message is kept but does not count as a payment reminder", () => {
+  assert.equal(out.typedNotes, 3);
+  assert.equal(out.partAfter.whatsappAt, "");
+  assert.equal(out.partAfter.emailAt, "");
+});

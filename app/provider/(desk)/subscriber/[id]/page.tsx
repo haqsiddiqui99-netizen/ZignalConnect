@@ -1,16 +1,18 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { resetPortalPassword, sendReminder } from "@/lib/actions";
+import { resetPortalPassword } from "@/lib/actions";
 import { KeepForm } from "@/components/keep-form";
+import { ReminderForm } from "@/components/reminder-form";
 import { SubscriberBilling } from "@/components/subscriber-billing";
 import { SubscriberForm } from "@/components/subscriber-form";
 import { SubscriberSheet } from "@/components/subscriber-sheet";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, StatusPill } from "@/components/ui";
 import { requireRole } from "@/lib/auth";
-import { partPaid } from "@/lib/balance";
+import { openBill, partPaid } from "@/lib/balance";
 import { allows } from "@/lib/entitlements";
 import { connectionId, formatStamp } from "@/lib/format";
+import { presetReminder } from "@/lib/reminder-text";
 import { settleExpiredPromises } from "@/lib/promise-pay";
 import { getSubscriber, listChargeCatalogue, listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans, listDiscountCatalogue, listPayments, listPlans, listReminders } from "@/lib/queries";
 
@@ -57,6 +59,9 @@ export default async function CustomerDetailPage({
   const billing = tab === "invoice" || tab === "plans";
   const plans = tab === "plans" || editing ? listPlans(session.providerId) : [];
   const reminders = tab === "reminders" ? listReminders(person.id) : [];
+  const balance = tab === "reminders" ? openBill(person).balance : 0;
+  const bill = { plan: person.plan_name, renewDate: person.renew_date, balance };
+  const presets = balance > 0 ? { upcoming: presetReminder("upcoming", bill), overdue: presetReminder("overdue", bill) } : null;
   const payments = tab === "payment" || tab === "invoice" ? listPayments({ customerId: person.id }) : [];
   const savedCharges = billing ? listCustomerCharges(person.id) : [];
   const discounts = billing ? listCustomerDiscounts(person.id) : [];
@@ -127,41 +132,16 @@ export default async function CustomerDetailPage({
           <article className="card">
             <h2>Send a reminder</h2>
             {person.reminders ? (
-              <KeepForm action={sendReminder} className="stack">
-                <input type="hidden" name="customer_id" value={person.id} />
-                <div className="remind-bar">
-                  <label className="field">
-                    <span>Send as</span>
-                    <select name="channel" defaultValue="portal">
-                      <option value="portal">Portal message</option>
-                      {allows(session.productPlan, "emailReminders") ? <option value="email">Email reminder</option> : null}
-                      {allows(session.productPlan, "sms") ? <option value="sms">SMS</option> : null}
-                      {allows(session.productPlan, "sms") ? <option value="whatsapp">WhatsApp</option> : null}
-                    </select>
-                  </label>
-                  <div className="demo-row">
-                    <SubmitButton className="btn" name="preset" value="upcoming" pendingLabel="Sending…">
-                      Renewal reminder
-                    </SubmitButton>
-                    <SubmitButton className="btn" name="preset" value="overdue" pendingLabel="Sending…">
-                      Overdue notice
-                    </SubmitButton>
-                  </div>
-                </div>
-                <div className="row-2">
-                  <label className="field">
-                    <span>Custom title</span>
-                    <input name="title" placeholder="Outage, plan change, visit booked" />
-                  </label>
-                  <label className="field">
-                    <span>Custom message</span>
-                    <textarea name="body" placeholder="This shows on the subscriber portal." />
-                  </label>
-                </div>
-                <SubmitButton className="btn" name="preset" value="custom" pendingLabel="Sending…">
-                  Send custom reminder
-                </SubmitButton>
-              </KeepForm>
+              <ReminderForm
+                key={person.id}
+                customerId={person.id}
+                name={person.name}
+                mobile={person.mobile}
+                isp={session.brandName}
+                presets={presets}
+                email={allows(session.productPlan, "emailReminders")}
+                phone={allows(session.productPlan, "sms")}
+              />
             ) : (
               <p className="fine">Payment reminders are off for this line. Turn them on from Account, then Edit.</p>
             )}
