@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useState, type FormEvent, type FocusEvent, type ReactNode } from "react";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
+import type { FormAction } from "@/lib/actions";
 
 function isField(target: EventTarget | null): target is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement {
   return target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;
@@ -24,15 +26,24 @@ export function markBlankRequired(form: HTMLFormElement) {
   return first;
 }
 
-export function GuardedForm({
+/** Keeps everything typed when the save fails, and marks required fields left blank. Only Reset clears it. */
+export function ResettableForm({
   action,
   className,
+  submitLabel,
+  cancelHref,
+  after,
   children,
 }: {
-  action: (formData: FormData) => void | Promise<void>;
+  action: FormAction;
   className?: string;
+  submitLabel: string;
+  cancelHref: string;
+  after?: ReactNode;
   children: ReactNode;
 }) {
+  const [epoch, setEpoch] = useState(0);
+
   function onBlur(event: FocusEvent<HTMLFormElement>) {
     if (!isField(event.target)) return;
     event.target.toggleAttribute("data-empty", blank(event.target));
@@ -44,34 +55,8 @@ export function GuardedForm({
   }
 
   return (
-    <form action={action} className={className} onBlur={onBlur} onInput={onInput} onChange={onInput}>
+    <KeepForm key={epoch} action={action} className={className} onBlur={onBlur} onInput={onInput} onChange={onInput}>
       {children}
-    </form>
-  );
-}
-
-export function ResettableForm({
-  action,
-  className,
-  submitLabel,
-  cancelHref,
-  after,
-  children,
-}: {
-  action: (formData: FormData) => void | Promise<void>;
-  className?: string;
-  submitLabel: string;
-  cancelHref: string;
-  after?: ReactNode;
-  children: ReactNode;
-}) {
-  const [epoch, setEpoch] = useState(0);
-
-  return (
-    <GuardedForm action={action} className={className}>
-      <div key={epoch} className="contents">
-        {children}
-      </div>
       <div className="form-actions">
         <SubmitButton>{submitLabel}</SubmitButton>
         <Link className="btn" href={cancelHref}>
@@ -82,6 +67,6 @@ export function ResettableForm({
         </button>
       </div>
       {after}
-    </GuardedForm>
+    </KeepForm>
   );
 }

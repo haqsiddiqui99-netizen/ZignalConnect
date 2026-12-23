@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { applyUpgradePromo, clearUpgradePromo, payUpgrade } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
+import { KeepForm } from "@/components/keep-form";
 import { AddPromo } from "@/components/add-promo";
 import { RazorpayPay } from "@/components/razorpay-pay";
 import { SubmitButton } from "@/components/submit-button";
@@ -81,9 +82,9 @@ export default async function UpgradeCheckoutPage({
                 ? "Pay with UPI, card, net banking or wallet in the secure Razorpay window. Your plan updates as soon as the payment is confirmed."
                 : "This payment is fully covered by the promo. Confirm to move the desk onto the plan."}
             </p>
-            <form action={payable > 0 ? applyUpgradePromo : payUpgrade} className="pay-form">
+            <KeepForm action={payable > 0 ? applyUpgradePromo : payUpgrade} actions={{ promo: applyUpgradePromo }} className="pay-form">
               <input type="hidden" name="order_id" value={order.id} />
-              <AddPromo code={order.promo_code || ""} action={applyUpgradePromo} />
+              <AddPromo code={order.promo_code || ""} />
               {payable > 0 ? (
                 <RazorpayPay
                   orderId={order.id}
@@ -96,7 +97,7 @@ export default async function UpgradeCheckoutPage({
                   Confirm the plan
                 </SubmitButton>
               )}
-            </form>
+            </KeepForm>
           </div>
         ) : (
           <div className="pay-body">

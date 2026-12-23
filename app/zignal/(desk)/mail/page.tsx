@@ -1,5 +1,6 @@
 import { saveDeskMail, sendDeskMail } from "@/lib/actions";
 import { requireOperator } from "@/lib/auth";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
 import { formatStamp } from "@/lib/format";
@@ -33,7 +34,7 @@ export default async function DeskMailPage({
           A welcome email goes out when a desk opens. The two notes below go 3 days before the desk fee, and on the due
           date. Use {"{name}"}, {"{plan}"}, {"{date}"}, {"{amount}"}, and {"{isp}"}. No card is charged.
         </p>
-        <form action={saveDeskMail} className="stack">
+        <KeepForm action={saveDeskMail} className="stack">
           <label className="field">
             <span>Fee reminders</span>
             <select name="desk_mail_on" defaultValue={settings.on ? "1" : "0"}>
@@ -58,7 +59,7 @@ export default async function DeskMailPage({
             <textarea name="due_body" required maxLength={400} rows={3} defaultValue={settings.dueBody || DESK_MAIL_DEFAULTS.dueBody} />
           </label>
           <SubmitButton className="btn small">Save automatic notes</SubmitButton>
-        </form>
+        </KeepForm>
       </article>
       <article className="card">
         <h2>Send a note</h2>
@@ -66,7 +67,7 @@ export default async function DeskMailPage({
           Send now to one open desk, or to every open desk. Email is the only medium connected. Message and WhatsApp are
           not connected yet.
         </p>
-        <form action={sendDeskMail} className="stack">
+        <KeepForm action={sendDeskMail} className="stack">
           <div className="row-2">
             <label className="field">
               <span>Desk</span>
@@ -97,7 +98,7 @@ export default async function DeskMailPage({
           <SubmitButton className="btn small" pendingLabel="Sending…">
             Send note
           </SubmitButton>
-        </form>
+        </KeepForm>
       </article>
       <article className="card">
         <h2>Notes sent</h2>

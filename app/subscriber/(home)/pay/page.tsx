@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import QRCode from "qrcode";
 import { applySubscriberPromo, payBill, sendUpiPayment } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
+import { KeepForm } from "@/components/keep-form";
 import { AddPromo } from "@/components/add-promo";
 import { PayMethods } from "@/components/pay-methods";
 import { SubmitButton } from "@/components/submit-button";
@@ -117,13 +118,13 @@ export default async function PayPage({
             {discounts.length > 0 ? ` Discounts: ${discounts.map((discount) => discountSummary(discount)).join(", ")}.` : ""}
           </p>
           {showGateway ? (
-            <form action={payBill} className="pay-form">
+            <KeepForm action={payBill} actions={{ promo: applySubscriberPromo }} className="pay-form">
               <PayMethods />
-              <AddPromo code={off > 0 && promo ? promo.name : ""} action={applySubscriberPromo} />
+              <AddPromo code={off > 0 && promo ? promo.name : ""} />
               <SubmitButton className="btn primary pay-submit" pendingLabel="Contacting the gateway…">
                 Pay {formatInr(payable)}
               </SubmitButton>
-            </form>
+            </KeepForm>
           ) : null}
           {showUpi && waiting ? (
             <section className="pay-way">
@@ -157,8 +158,10 @@ export default async function PayPage({
                   </a>
                 </div>
               </div>
-              <AddPromo code={off > 0 && promo ? promo.name : ""} action={applySubscriberPromo} />
-              <form action={sendUpiPayment} className="pay-form">
+              <KeepForm action={applySubscriberPromo} className="pay-form">
+                <AddPromo code={off > 0 && promo ? promo.name : ""} />
+              </KeepForm>
+              <KeepForm action={sendUpiPayment} className="pay-form">
                 <input type="hidden" name="promo" value={off > 0 && promo ? promo.name : ""} />
                 <label className="field pay-field">
                   <span>UPI reference after paying</span>
@@ -177,7 +180,7 @@ export default async function PayPage({
                 <SubmitButton className="btn primary pay-submit" pendingLabel="Sending…">
                   I have paid {formatInr(payable)}
                 </SubmitButton>
-              </form>
+              </KeepForm>
             </section>
           ) : null}
           {bill.covered ? (

@@ -33,7 +33,9 @@ import {
   makeRef,
   nowStamp,
   todayISO,
+  connectionId,
 } from "@/lib/format";
+import { problemOnPage, type FormProblem } from "@/lib/form-problem";
 import { confirmEmailMail, deskWelcomeMail, isPasswordVia, loginCodeMail, mailConfigured, offerMail, passwordResetMail, renewalMail, sendMail, sendMailBatch, siteOrigin, welcomeMail } from "@/lib/mail";
 import { sendWhatsAppCode } from "@/lib/whatsapp";
 import { deskClosedMessage, latestQuitDate, settleDesk } from "@/lib/desk-close";
@@ -353,6 +355,43 @@ function readSubscriberInput(
 }
 
 /** Checks a user_id on the subscriber form before saving. */
+export type FormAction = (formData: FormData) => Promise<FormProblem | void>;
+
+/** Runs a save for a form that stays open. An error comes back as a problem instead of reloading the page. */
+export async function keepEntries(action: FormAction, here: string, formData: FormData): Promise<FormProblem | null> {
+  if (typeof action !== "function") throw new Error("Unknown form.");
+  try {
+    return (await action(formData)) ?? null;
+  } catch (thrown) {
+    const problem = problemOnPage(thrown, here);
+    if (!problem) throw thrown;
+    return problem;
+  }
+}
+
+/** Why this email cannot be used for a subscriber, or "" when it is free. A login on another desk is never described. */
+function emailProblem(email: string, providerId: number, exceptUserId = 0) {
+  const owner = one<{ name: string; provider_id: number | null; customer_id: number | null }>(
+    "SELECT u.name, u.provider_id, c.id AS customer_id FROM users u LEFT JOIN customers c ON c.user_id = u.id WHERE u.email = ? AND u.id != ?",
+    email,
+    exceptUserId,
+  );
+  if (!owner) return "";
+  if (owner.provider_id === providerId && owner.customer_id) {
+    return `This email is already used by ${owner.name} (${connectionId(owner.customer_id)}). Use a different email.`;
+  }
+  return "This email is already used for another login. Use a different email.";
+}
+
+export async function checkSubscriberEmail(email: string, customerId?: number) {
+  const session = await requireRole("admin");
+  const value = String(email ?? "").trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(value)) return { available: false, message: "Enter a valid email, such as name@example.com." };
+  const current = customerId ? getSubscriber(Number(customerId), session.providerId) : undefined;
+  const problem = emailProblem(value, session.providerId, current?.user_id);
+  return { available: !problem, message: problem || "This email is available." };
+}
+
 export async function checkUserId(code: string, name: string, customerId?: number) {
   const session = await requireRole("admin");
   const value = normalizeUserId(String(code ?? ""));
@@ -479,23 +518,23 @@ function capBlock(usage: ReturnType<typeof getUsage>) {
   return `${usage.catalog.label} includes ${limitLabel(usage.customerCap)} subscribers, with a 10% overflow up to ${limitLabel(usage.overflowCap)}. Move to the next tier to add more.`;
 }
 
-export async function createSubscriber(formData: FormData) {
+export async function createSubscriber(formData: FormData): Promise<FormProblem> {
   const session = await requireRole("admin");
   const usage = getUsage(session.providerId);
   const paused = trialBlock(usage);
-  if (paused) go("/provider/subscriber/new", { error: paused });
+  if (paused) return { error: paused };
   const full = capBlock(usage);
-  if (full) go("/provider/subscriber/new", { error: full });
+  if (full) return { error: full };
   const parsed = readSubscriberInput(formData, session.providerId, session.productPlan, { defaultStatus: "active" });
-  if (!parsed.ok) go("/provider/subscriber/new", { error: parsed.error });
+  if (!parsed.ok) return { error: parsed.error };
   const charges = readCharges(formData);
-  if (!charges.ok) go("/provider/subscriber/new", { error: charges.error });
+  if (!charges.ok) return { error: charges.error };
   const billing = readBillSettings(formData);
-  if (!billing.ok) go("/provider/subscriber/new", { error: billing.error });
+  if (!billing.ok) return { error: billing.error };
   const discounts = readDiscounts(formData);
-  if (!discounts.ok) go("/provider/subscriber/new", { error: discounts.error });
+  if (!discounts.ok) return { error: discounts.error };
   const planLines = readPlanLines(formData);
-  if (!planLines.ok) go("/provider/subscriber/new", { error: planLines.error });
+  if (!planLines.ok) return { error: planLines.error };
   const input = {
     ...parsed.value,
     renewDate: renewalAfterInstallation(parsed.value.installationDate, parsed.value.billCycle),
@@ -503,20 +542,19 @@ export async function createSubscriber(formData: FormData) {
   for (const plan of planLines.plans) {
     if (!plan.planId) continue;
     if (!one("SELECT id FROM plans WHERE id = ? AND provider_id = ?", plan.planId, session.providerId)) {
-      go("/provider/subscriber/new", { error: "That plan is no longer on the catalogue." });
+      return { error: "That plan is no longer on the catalogue." };
     }
   }
   for (const discount of discounts.discounts) {
     if (!discount.appliesTo.startsWith("plan:")) continue;
     const planId = Number(discount.appliesTo.slice(5));
     if (!one("SELECT id FROM plans WHERE id = ? AND provider_id = ?", planId, session.providerId)) {
-      go("/provider/subscriber/new", { error: "That plan is no longer on the catalogue." });
+      return { error: "That plan is no longer on the catalogue." };
     }
   }
 
-  if (one("SELECT id FROM users WHERE email = ?", input.email)) {
-    go("/provider/subscriber/new", { error: "That email is already used for a login." });
-  }
+  const emailTaken = emailProblem(input.email, session.providerId);
+  if (emailTaken) return { error: emailTaken, field: "email" };
 
   const password = newSubscriberPassword();
   const db = getDb();
@@ -619,21 +657,21 @@ export async function createSubscriber(formData: FormData) {
   go(`/provider/subscriber/${customerId}`, { notice: line.detail ? `${notice} ${line.detail}` : notice });
 }
 
-export async function updateSubscriber(formData: FormData) {
+export async function updateSubscriber(formData: FormData): Promise<FormProblem> {
   const session = await requireRole("admin");
   const id = Number(formData.get("customer_id"));
   const current = getSubscriber(id, session.providerId);
   if (!current) go("/provider/subscriber", { error: "That subscriber was not found." });
   const parsed = readSubscriberInput(formData, session.providerId, session.productPlan);
-  if (!parsed.ok) go(`/provider/subscriber/${id}`, { error: parsed.error });
+  if (!parsed.ok) return { error: parsed.error };
   const input = parsed.value;
 
   const renewDate =
     input.installationDate !== current.installation_date || input.billCycle !== current.bill_cycle
       ? renewalAfterInstallation(input.installationDate, input.billCycle)
       : current.renew_date;
-  const clash = one<{ id: number }>("SELECT id FROM users WHERE email = ? AND id != ?", input.email, current.user_id);
-  if (clash) go(`/provider/subscriber/${id}`, { error: "That email is already used for a login." });
+  const emailTaken = emailProblem(input.email, session.providerId, current.user_id);
+  if (emailTaken) return { error: emailTaken, field: "email" };
 
   const db = getDb();
   db.exec("BEGIN");

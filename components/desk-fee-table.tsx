@@ -1,4 +1,5 @@
 import { recordDeskPayment } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { formatInr, formatStamp } from "@/lib/format";
 import type { DeskCharge } from "@/lib/receipts";
@@ -50,7 +51,7 @@ export function DeskFeeTable({
                     </div>
                   </>
                 ) : canRecord ? (
-                  <form action={recordDeskPayment} className="filters">
+                  <KeepForm action={recordDeskPayment} className="filters">
                     <input type="hidden" name="desk_payment_id" value={charge.id} />
                     <label className="field">
                       <span>Method</span>
@@ -68,7 +69,7 @@ export function DeskFeeTable({
                     <SubmitButton className="btn small" pendingLabel="Saving…">
                       Record payment
                     </SubmitButton>
-                  </form>
+                  </KeepForm>
                 ) : (
                   "Not collected"
                 )}

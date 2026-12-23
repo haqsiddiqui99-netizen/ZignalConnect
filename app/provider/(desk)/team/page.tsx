@@ -1,4 +1,5 @@
 import { inviteStaff, reissueStaffPassword } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
 import { requireRole } from "@/lib/auth";
@@ -84,7 +85,7 @@ export default async function TeamPage({
             ) : null
           ) : null}
           {session.isOwner ? (
-            <form action={inviteStaff} className="stack">
+            <KeepForm action={inviteStaff} className="stack">
               <label className="field">
                 <span>Name</span>
                 <input name="name" required />
@@ -98,7 +99,7 @@ export default async function TeamPage({
                 <input name="email" type="email" required />
               </label>
               <SubmitButton pendingLabel="Sending link…">Create staff login and email a link</SubmitButton>
-            </form>
+            </KeepForm>
           ) : (
             <p className="fine">Only the owner can add staff.</p>
           )}

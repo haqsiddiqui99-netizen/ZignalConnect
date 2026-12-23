@@ -1,5 +1,6 @@
 import { raiseSupport } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
+import { KeepForm } from "@/components/keep-form";
 import { SupportFollowup } from "@/components/support-followup";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
@@ -39,7 +40,7 @@ export default async function SupportPage({
       <section className="support-top">
         <article className="card">
           <h2>New message</h2>
-          <form action={raiseSupport} className="stack">
+          <KeepForm action={raiseSupport} className="stack">
           <label className="field">
             <span>Mobile</span>
             <input name="mobile" inputMode="numeric" required defaultValue={mobile} placeholder="10-digit mobile" />
@@ -73,7 +74,7 @@ export default async function SupportPage({
           <SubmitButton pendingLabel="Sending…">
             Send to Zignal
           </SubmitButton>
-        </form>
+        </KeepForm>
         </article>
         <article className="card">
           <h2>Ticket status</h2>

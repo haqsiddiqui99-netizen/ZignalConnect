@@ -5,6 +5,7 @@ import { getDb } from "@/lib/db";
 import { CATALOG } from "@/lib/entitlements";
 import { formatInr } from "@/lib/format";
 import { LOGIN_CODE_RESEND_MS, pendingLogin } from "@/lib/login-code";
+import { KeepForm } from "@/components/keep-form";
 import { BrandMark } from "@/components/brand-mark";
 import { DemoVideo } from "@/components/demo-video";
 import { LoginCodeResend } from "@/components/login-code-resend";
@@ -145,7 +146,7 @@ export default async function LoginPage({
               </form>
             </>
           ) : (
-            <form action={login} className="stack" style={{ marginTop: 16 }}>
+            <KeepForm action={login} className="stack" style={{ marginTop: 16 }}>
               <label className="field">
                 <span>Email</span>
                 <input name="email" type="email" autoComplete="username" required />
@@ -158,7 +159,7 @@ export default async function LoginPage({
                 <LoginPassword />
               </label>
               <SubmitButton pendingLabel="Signing in…">Sign in</SubmitButton>
-            </form>
+            </KeepForm>
           )}
           <p className="fine login-legal" style={{ marginTop: 14 }}>
             <Link href="/privacy">Privacy</Link>

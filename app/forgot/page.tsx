@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requestPasswordReset } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { Banner } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 
@@ -25,13 +26,13 @@ export default async function ForgotPasswordPage({
             <p className="fine">Enter the email you use to sign in. A link to set a new password is sent only to that inbox.</p>
             <div style={{ height: 16 }} />
             <Banner error={error} />
-            <form action={requestPasswordReset} className="stack">
+            <KeepForm action={requestPasswordReset} className="stack">
               <label className="field">
                 <span>Email</span>
                 <input name="email" type="email" autoComplete="username" required placeholder="you@example.com" />
               </label>
               <SubmitButton pendingLabel="Sending…">Send reset email</SubmitButton>
-            </form>
+            </KeepForm>
           </>
         )}
         <p className="fine" style={{ marginTop: 14 }}>

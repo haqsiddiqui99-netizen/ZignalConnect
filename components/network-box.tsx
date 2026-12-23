@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
+import type { FormAction } from "@/lib/actions";
 
 type Kind = "" | "mikrotik" | "radius";
 
@@ -15,7 +17,7 @@ export function NetworkBoxFields({
   database,
   hasCoa,
 }: {
-  action: (formData: FormData) => void | Promise<void>;
+  action: FormAction;
   kind: string;
   host: string;
   port: number;
@@ -49,7 +51,7 @@ export function NetworkBoxFields({
   );
 
   return (
-    <form action={action} className="stack">
+    <KeepForm action={action} className="stack">
       {chosen ? (
         <>
           <div className="network-line">
@@ -109,6 +111,6 @@ export function NetworkBoxFields({
         </>
       )}
       <SubmitButton className="btn small">Save network box</SubmitButton>
-    </form>
+    </KeepForm>
   );
 }

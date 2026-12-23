@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { updateComplaint } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import {
   COMPLAINT_CATEGORIES,
@@ -197,7 +198,7 @@ function EditForm({
   children: React.ReactNode;
 }) {
   return (
-    <form action={updateComplaint} className="stack">
+    <KeepForm action={updateComplaint} className="stack">
       <input type="hidden" name="complaint_id" value={ticket.id} />
       {field === "status" ? null : <input type="hidden" name="status" value={ticket.status} />}
       {field === "assignee" ? null : <input type="hidden" name="assignee_id" value={ticket.assignee_id ?? ""} />}
@@ -211,6 +212,6 @@ function EditForm({
           Cancel
         </button>
       </div>
-    </form>
+    </KeepForm>
   );
 }

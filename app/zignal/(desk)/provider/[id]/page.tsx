@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { KeepForm } from "@/components/keep-form";
 import { FilterButton, FilterForm, FilterLink } from "@/components/filter-form";
 import { cancelDeskPromise, markAgentCommissionPaid, recordDeskPayment, saveDeskAgent, saveDeskPromise, sendDeskMail } from "@/lib/actions";
 import { agentCommission } from "@/lib/commission";
@@ -389,7 +390,7 @@ export default async function ProviderDeskPage({
             </div>
           ) : null}
           {openBills.map((bill) => (
-            <form key={`pay-${bill.id}`} action={recordDeskPayment} className="stack" style={{ marginTop: 16 }}>
+            <KeepForm key={`pay-${bill.id}`} action={recordDeskPayment} className="stack" style={{ marginTop: 16 }}>
               <input type="hidden" name="desk_payment_id" value={bill.id} />
               <input type="hidden" name="return_to" value={`/zignal/provider/${providerId}?tab=invoice`} />
               <div className="row-2">
@@ -413,7 +414,7 @@ export default async function ProviderDeskPage({
                   : "No sales agent is saved, so this payment will not write a commission."}
               </p>
               <SubmitButton pendingLabel="Saving…">Record payment</SubmitButton>
-            </form>
+            </KeepForm>
           ))}
           {!provider.closed_at && isDate(cycleDue) ? (
             <div className="promise-pay">
@@ -422,7 +423,7 @@ export default async function ProviderDeskPage({
                 The desk stays open until this date. A full payment on or before it keeps the next desk fee on the original cycle. A missed promise does not close the desk; the fee is overdue again the next morning.
               </p>
               <div className="promise-row">
-                <form action={saveDeskPromise} className="promise-save">
+                <KeepForm action={saveDeskPromise} className="promise-save">
                   <input type="hidden" name="provider_id" value={provider.id} />
                   <label className="field">
                     <span>Promise date</span>
@@ -431,7 +432,7 @@ export default async function ProviderDeskPage({
                   <SubmitButton className="btn" pendingLabel="Saving…">
                     {promised ? "Update promise" : "Save promise"}
                   </SubmitButton>
-                </form>
+                </KeepForm>
                 {promised ? (
                   <form action={cancelDeskPromise} className="promise-remove">
                     <input type="hidden" name="provider_id" value={provider.id} />
@@ -584,7 +585,7 @@ export default async function ProviderDeskPage({
           </div>
         )}
         {!provider.closed_at ? (
-          <form action={sendDeskMail} className="stack">
+          <KeepForm action={sendDeskMail} className="stack">
             <input type="hidden" name="provider_id" value={provider.id} />
             <input type="hidden" name="return_to" value={`/zignal/provider/${providerId}?tab=reminders`} />
             <input type="hidden" name="channel" value="email" />
@@ -599,7 +600,7 @@ export default async function ProviderDeskPage({
             <SubmitButton className="btn small" pendingLabel="Sending…">
               Send note
             </SubmitButton>
-          </form>
+          </KeepForm>
         ) : null}
       </article>
       ) : null}
@@ -644,7 +645,7 @@ export default async function ProviderDeskPage({
           <Fact label="Router" value={provider.line_host} />
           <Fact label="Sales agent" value={provider.agent_name || ""} />
         </dl>
-        <form action={saveDeskAgent} className="stack" style={{ marginTop: 16 }}>
+        <KeepForm action={saveDeskAgent} className="stack" style={{ marginTop: 16 }}>
           <input type="hidden" name="provider_id" value={provider.id} />
           <h2>Sales agent</h2>
           <p className="fine">
@@ -667,7 +668,7 @@ export default async function ProviderDeskPage({
           <SubmitButton className="btn small" pendingLabel="Saving…">
             Save agent
           </SubmitButton>
-        </form>
+        </KeepForm>
         <AgentPayouts providerId={provider.id} />
       </article>
       </>

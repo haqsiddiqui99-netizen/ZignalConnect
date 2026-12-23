@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { resendConfirmation } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { Banner } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 
@@ -27,13 +28,13 @@ export default async function ConfirmPage({
             </p>
             <div style={{ height: 16 }} />
             <Banner error={error} />
-            <form action={resendConfirmation} className="stack">
+            <KeepForm action={resendConfirmation} className="stack">
               <label className="field">
                 <span>Email</span>
                 <input name="email" type="email" autoComplete="username" required />
               </label>
               <SubmitButton pendingLabel="Sending…">Send the link again</SubmitButton>
-            </form>
+            </KeepForm>
           </>
         )}
         <p className="fine" style={{ marginTop: 14 }}>

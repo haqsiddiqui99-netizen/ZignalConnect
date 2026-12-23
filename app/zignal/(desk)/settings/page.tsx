@@ -1,5 +1,6 @@
 import { changeOperatorPassword, restorePlanCoupon, retirePlanCoupon, saveOperatorSettings, savePlanCoupon, savePlatformProfile } from "@/lib/actions";
 import { requireOperator } from "@/lib/auth";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
 import { formatInr, formatStamp } from "@/lib/format";
@@ -31,7 +32,7 @@ export default async function OperatorSettings({
       <section className="split">
         <article className="card">
           <h2>Your details</h2>
-          <form action={saveOperatorSettings} className="stack">
+          <KeepForm action={saveOperatorSettings} className="stack">
             <label className="field">
               <span>Name</span>
               <input name="name" required defaultValue={session.name} />
@@ -48,11 +49,11 @@ export default async function OperatorSettings({
               </select>
             </label>
             <SubmitButton className="btn small">Save details</SubmitButton>
-          </form>
+          </KeepForm>
         </article>
         <article className="card">
           <h2>Password</h2>
-          <form action={changeOperatorPassword} className="stack">
+          <KeepForm action={changeOperatorPassword} className="stack">
             <label className="field">
               <span>Current password</span>
               <input name="current_password" type="password" autoComplete="current-password" required />
@@ -66,7 +67,7 @@ export default async function OperatorSettings({
               <input name="confirm_password" type="password" autoComplete="new-password" required minLength={6} />
             </label>
             <SubmitButton className="btn small">Update password</SubmitButton>
-          </form>
+          </KeepForm>
         </article>
       </section>
       <article className="card" style={{ maxWidth: 720 }}>
@@ -75,7 +76,7 @@ export default async function OperatorSettings({
           These details are printed on the receipt a provider downloads after paying Zignal. Leave GSTIN blank until the
           business is registered. GST is then added on top of new desk fees at 18%.
         </p>
-        <form action={savePlatformProfile} className="stack">
+        <KeepForm action={savePlatformProfile} className="stack">
           <label className="field">
             <span>Legal name</span>
             <input name="legal_name" required defaultValue={company.legal_name} />
@@ -114,14 +115,14 @@ export default async function OperatorSettings({
             </label>
           </div>
           <SubmitButton className="btn small">Save receipt details</SubmitButton>
-        </form>
+        </KeepForm>
       </article>
       <article className="card" style={{ maxWidth: 720 }}>
         <h2>Desk promo codes</h2>
         <p className="fine">
           A provider enters a code on the plan payment page. Choose one ISP to keep it off every other desk. That desk can use it once. Leave it as Any ISP and every desk can use it until you turn it off. Turn on makes an off code work again. A desk that already used a one-ISP code cannot use it a second time.
         </p>
-        <form action={savePlanCoupon} className="stack">
+        <KeepForm action={savePlanCoupon} className="stack">
           <div className="row-2">
             <label className="field">
               <span>Code</span>
@@ -153,7 +154,7 @@ export default async function OperatorSettings({
             </label>
           </div>
           <SubmitButton className="btn small">Add promo</SubmitButton>
-        </form>
+        </KeepForm>
         {coupons.length > 0 ? (
           <div className="list" style={{ marginTop: 16 }}>
             {coupons.map((coupon) => (

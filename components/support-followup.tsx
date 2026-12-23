@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { addSupportFollowup } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 
 export function SupportFollowup({ requestId }: { requestId: number }) {
@@ -14,7 +15,7 @@ export function SupportFollowup({ requestId }: { requestId: number }) {
     );
   }
   return (
-    <form action={addSupportFollowup} className="stack" style={{ marginTop: 8 }}>
+    <KeepForm action={addSupportFollowup} className="stack" style={{ marginTop: 8 }}>
       <input type="hidden" name="request_id" value={requestId} />
       <textarea name="message" required minLength={2} maxLength={800} rows={2} placeholder="Add what Zignal should know next." />
       <div className="demo-row">
@@ -25,6 +26,6 @@ export function SupportFollowup({ requestId }: { requestId: number }) {
           Cancel
         </button>
       </div>
-    </form>
+    </KeepForm>
   );
 }

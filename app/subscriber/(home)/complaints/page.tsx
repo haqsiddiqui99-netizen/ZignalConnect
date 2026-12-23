@@ -1,5 +1,6 @@
 import { raiseComplaint } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
 import { complaintCode, complaintStatusLabel } from "@/lib/complaints";
@@ -47,7 +48,7 @@ export default async function PortalComplaints({
       <section className="split">
         <article className="card">
           <h2>Raise a complaint</h2>
-          <form action={raiseComplaint} className="stack">
+          <KeepForm action={raiseComplaint} className="stack">
             <label className="field">
               <span>What is wrong</span>
               <select name="category" required defaultValue="no_internet">
@@ -65,7 +66,7 @@ export default async function PortalComplaints({
             <SubmitButton className="btn" pendingLabel="Sending…">
               Send complaint
             </SubmitButton>
-          </form>
+          </KeepForm>
         </article>
         <article className="card">
           <h2>Your complaints</h2>

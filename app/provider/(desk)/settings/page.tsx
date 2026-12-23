@@ -8,6 +8,7 @@ import {
   saveLineLink,
   saveReminderMessages,
 } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { DeskQuitPanel } from "@/components/desk-quit";
 import { requireRole } from "@/lib/auth";
 import { settleDesk } from "@/lib/desk-close";
@@ -43,7 +44,7 @@ export default async function DeskSettings({
       <section className="split">
         <article className="card">
           <h2>Your details</h2>
-          <form action={saveDeskSettings} className="stack">
+          <KeepForm action={saveDeskSettings} className="stack">
             <label className="field">
               <span>Name</span>
               <input name="name" required defaultValue={session.name} />
@@ -74,11 +75,11 @@ export default async function DeskSettings({
               </select>
             </label>
             <SubmitButton className="btn small">Save details</SubmitButton>
-          </form>
+          </KeepForm>
         </article>
         <article className="card">
           <h2>Password</h2>
-          <form action={changeDeskPassword} className="stack">
+          <KeepForm action={changeDeskPassword} className="stack">
             <label className="field">
               <span>Current password</span>
               <input name="current_password" type="password" autoComplete="current-password" required />
@@ -92,7 +93,7 @@ export default async function DeskSettings({
               <input name="confirm_password" type="password" autoComplete="new-password" required minLength={6} />
             </label>
             <SubmitButton className="btn small">Update password</SubmitButton>
-          </form>
+          </KeepForm>
         </article>
       </section>
       <article className="card">
@@ -124,7 +125,7 @@ export default async function DeskSettings({
           Preferred way to pay Zignal for this desk. Saving a method does not charge a card, UPI, or bank account.
         </p>
         {session.isOwner ? (
-          <form action={saveDeskPayment} className="stack">
+          <KeepForm action={saveDeskPayment} className="stack">
             <SavedPaymentFields
               method={provider?.pay_method ?? ""}
               via={provider?.pay_via ?? ""}
@@ -133,7 +134,7 @@ export default async function DeskSettings({
               expiry={provider?.pay_expiry ?? ""}
             />
             <SubmitButton className="btn small">Save payment details</SubmitButton>
-          </form>
+          </KeepForm>
         ) : (
           <p>{paymentSummary(provider)}</p>
         )}
@@ -161,7 +162,7 @@ export default async function DeskSettings({
         </dl>
         {session.isOwner ? (
           <div className="collect-grid">
-            <form action={saveCollectUpi} className="stack collect-part">
+            <KeepForm action={saveCollectUpi} className="stack collect-part">
               <h3>UPI</h3>
               <p className="fine">
                 Use a business UPI ID. The subscriber pays it directly, then enters the UPI reference. You confirm it on Overview after checking the bank.
@@ -176,13 +177,13 @@ export default async function DeskSettings({
               </label>
               <p className="fine">Leave the UPI ID blank and save to remove UPI.</p>
               <SubmitButton className="btn small">Save UPI</SubmitButton>
-            </form>
+            </KeepForm>
             <div className="stack collect-part">
               <h3>Bank account</h3>
               <p className="fine">
                 Card and net-banking payments are paid out to this account by the payment gateway. The owner gets an email when it changes.
               </p>
-              <form action={saveCollectBank} className="stack">
+              <KeepForm action={saveCollectBank} className="stack">
                 <label className="field">
                   <span>Account holder name</span>
                   <input name="bank_holder" required maxLength={80} defaultValue={provider?.bank_holder ?? ""} placeholder="As the bank shows it" />
@@ -215,7 +216,7 @@ export default async function DeskSettings({
                 </div>
                 <p className="fine">GSTIN on payouts: {provider?.gstin || "none saved"}. It is changed under Upgrade, with the ISP details.</p>
                 <SubmitButton className="btn small">Save bank account</SubmitButton>
-              </form>
+              </KeepForm>
               {provider?.bank_account ? (
                 <form action={removeCollectBank}>
                   <SubmitButton className="btn small" pendingLabel="Removing…">
@@ -238,7 +239,7 @@ export default async function DeskSettings({
           welcome email with their sign-in details. Message and WhatsApp are not connected yet.
         </p>
         {session.isOwner ? (
-          <form action={saveReminderMessages} className="stack">
+          <KeepForm action={saveReminderMessages} className="stack">
             <label className="field">
               <span>3 days before — title</span>
               <input name="soon_title" required maxLength={80} defaultValue={provider?.reminder_soon_title || REMINDER_DEFAULTS.soonTitle} />
@@ -256,7 +257,7 @@ export default async function DeskSettings({
               <textarea name="due_body" required maxLength={400} rows={3} defaultValue={provider?.reminder_due_body || REMINDER_DEFAULTS.dueBody} />
             </label>
             <SubmitButton className="btn small">Save reminder messages</SubmitButton>
-          </form>
+          </KeepForm>
         ) : (
           <div className="stack">
             <p>

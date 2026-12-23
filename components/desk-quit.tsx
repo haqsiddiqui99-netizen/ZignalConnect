@@ -1,6 +1,7 @@
 import { reopenDesk, requestDeskClose } from "@/lib/actions";
 import type { DeskQuit } from "@/lib/desk-close";
 import { latestQuitDate } from "@/lib/desk-close";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { formatDate, todayISO } from "@/lib/format";
 
@@ -75,7 +76,7 @@ export function DeskQuitPanel({ owner, quit }: { owner: boolean; quit: DeskQuit 
         </>
       ) : null}
       {owner && canReopen ? (
-        <form action={requestDeskClose} className="stack">
+        <KeepForm action={requestDeskClose} className="stack">
           <label className="field">
             <span>
               Quit date <em className="req">*</em>
@@ -99,10 +100,10 @@ export function DeskQuitPanel({ owner, quit }: { owner: boolean; quit: DeskQuit 
               Update quit date
             </SubmitButton>
           </div>
-        </form>
+        </KeepForm>
       ) : null}
       {owner && !scheduled ? (
-        <form action={requestDeskClose} className="stack">
+        <KeepForm action={requestDeskClose} className="stack">
           <label className="field">
             <span>
               Quit date <em className="req">*</em>
@@ -126,7 +127,7 @@ export function DeskQuitPanel({ owner, quit }: { owner: boolean; quit: DeskQuit 
               Schedule close
             </SubmitButton>
           </div>
-        </form>
+        </KeepForm>
       ) : null}
       {!owner ? (
         <p>

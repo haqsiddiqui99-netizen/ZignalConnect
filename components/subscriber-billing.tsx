@@ -20,6 +20,7 @@ import { formatDate, formatInr, formatStamp, isDate, todayISO } from "@/lib/form
 import { closedInvoiceView, type InvoiceTotals } from "@/lib/tax";
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
 import type { CustomerCharge, CustomerDiscount, CustomerExtraPlan, Payment, Subscriber } from "@/lib/queries";
+import { KeepForm } from "@/components/keep-form";
 import { PlanTerm } from "@/components/plan-term";
 import { SubmitButton } from "@/components/submit-button";
 
@@ -213,7 +214,7 @@ function DisconnectPlan({ person, plan, cancelHref }: { person: Subscriber; plan
   const taxNote = plan.tax_included === 0 && plan.tax_percent > 0 ? ` Tax of ${plan.tax_percent}% is added on the invoice.` : "";
 
   return (
-    <form action={disconnectExtraPlan} className="disconnect-panel stack">
+    <KeepForm action={disconnectExtraPlan} className="disconnect-panel stack">
       <input type="hidden" name="customer_id" value={person.id} />
       <input type="hidden" name="extra_id" value={plan.id} />
       <h3>Disconnect {plan.plan_name}</h3>
@@ -257,7 +258,7 @@ function DisconnectPlan({ person, plan, cancelHref }: { person: Subscriber; plan
           Cancel
         </Link>
       </div>
-    </form>
+    </KeepForm>
   );
 }
 
@@ -366,7 +367,7 @@ export function SubscriberBilling({
             <SubmitButton pendingLabel="Closing…">Close bill and renew</SubmitButton>
           </form>
         ) : (
-        <form action={recordPayment} className="stack" style={{ marginTop: 16 }}>
+        <KeepForm action={recordPayment} className="stack" style={{ marginTop: 16 }}>
           <input type="hidden" name="customer_id" value={person.id} />
           <div className="row-2">
             <label className="field">
@@ -389,7 +390,7 @@ export function SubscriberBilling({
             <input name="note" placeholder="Receipt number, UPI reference, who paid" />
           </label>
           <SubmitButton pendingLabel="Recording…">Record payment</SubmitButton>
-        </form>
+        </KeepForm>
         )}
         {canPromise || promised ? (
           <div className="promise-pay">
@@ -400,7 +401,7 @@ export function SubscriberBilling({
                 : "The line stays on until this date. Disconnect on non-pay is off, so a missed promise does not cut this line. A full payment on or before this date keeps the next renewal on the original cycle."}
             </p>
             <div className="promise-row">
-              <form action={savePromise} className="promise-save">
+              <KeepForm action={savePromise} className="promise-save">
                 <input type="hidden" name="customer_id" value={person.id} />
                 <label className="field">
                   <span>Promise date</span>
@@ -409,7 +410,7 @@ export function SubscriberBilling({
                 <SubmitButton className="btn" pendingLabel="Saving…">
                   {promised ? "Update promise" : "Save promise"}
                 </SubmitButton>
-              </form>
+              </KeepForm>
               {promised ? (
                 <form action={cancelPromise} className="promise-remove">
                   <input type="hidden" name="customer_id" value={person.id} />
@@ -509,7 +510,7 @@ export function SubscriberBilling({
               {line === "plan" ? (
                 <tr>
                   <td className="plan-edit" colSpan={7}>
-                    <form action={saveSubscriberPlan} className="stack">
+                    <KeepForm action={saveSubscriberPlan} className="stack">
                       <input type="hidden" name="customer_id" value={person.id} />
                       <div className="row-2">
                         <PlanPicker plans={plans} planId={person.plan_label ? "__custom__" : String(person.plan_id)} customName={person.plan_label} />
@@ -529,7 +530,7 @@ export function SubscriberBilling({
                         </div>
                       </PlanTerm>
                       <SubmitButton pendingLabel="Saving…">Save internet plan</SubmitButton>
-                    </form>
+                    </KeepForm>
                   </td>
                 </tr>
               ) : null}
@@ -561,7 +562,7 @@ export function SubscriberBilling({
         )}
         {extraPlans.map((plan) =>
           line === `extra-${plan.id}` ? (
-            <form key={plan.id} action={saveExtraPlan} className="stack" style={{ marginTop: 16 }}>
+            <KeepForm key={plan.id} action={saveExtraPlan} className="stack" style={{ marginTop: 16 }}>
               <input type="hidden" name="customer_id" value={person.id} />
               <input type="hidden" name="extra_id" value={plan.id} />
               <div className="row-2">
@@ -582,12 +583,12 @@ export function SubscriberBilling({
                 </div>
               </PlanTerm>
               <SubmitButton pendingLabel="Saving…">Save internet plan</SubmitButton>
-            </form>
+            </KeepForm>
           ) : null,
         )}
         <details className="add-fold" {...(line === "add-plan" ? { open: true } : {})}>
           <summary>Add internet plan</summary>
-          <form action={saveExtraPlan} className="stack">
+          <KeepForm action={saveExtraPlan} className="stack">
             <input type="hidden" name="customer_id" value={person.id} />
             <div className="row-2">
               <PlanPicker plans={plans} planId={String(plans[0]?.id ?? "__custom__")} customName="" />
@@ -607,7 +608,7 @@ export function SubscriberBilling({
               </div>
             </PlanTerm>
             <SubmitButton pendingLabel="Adding…">Add internet plan</SubmitButton>
-          </form>
+          </KeepForm>
         </details>
       </article>
 
@@ -617,7 +618,7 @@ export function SubscriberBilling({
         <ChargeTable personId={person.id} base={base} line={line} title="Billed" rows={billedCharges} activated={person.installation_date} />
         {charges.map((charge) =>
           line === `charge-${charge.id}` ? (
-            <form key={charge.id} action={saveCustomerCharge} className="stack" style={{ marginTop: 16 }}>
+            <KeepForm key={charge.id} action={saveCustomerCharge} className="stack" style={{ marginTop: 16 }}>
               <input type="hidden" name="customer_id" value={person.id} />
               <input type="hidden" name="charge_id" value={charge.id} />
               <div className="row-2">
@@ -636,12 +637,12 @@ export function SubscriberBilling({
               </div>
               <DateFields activated={charge.activated_on || person.installation_date} />
               <SubmitButton pendingLabel="Saving…">Save charge</SubmitButton>
-            </form>
+            </KeepForm>
           ) : null,
         )}
         <details className="add-fold" {...(line === "add-charge" ? { open: true } : {})}>
           <summary>Add charge</summary>
-          <form action={saveCustomerCharge} className="stack">
+          <KeepForm action={saveCustomerCharge} className="stack">
           <input type="hidden" name="customer_id" value={person.id} />
           <div className="row-2">
             <label className="field">
@@ -672,7 +673,7 @@ export function SubscriberBilling({
           </div>
           <DateFields activated={person.installation_date} />
           <SubmitButton pendingLabel="Adding…">Add charge</SubmitButton>
-        </form>
+        </KeepForm>
         </details>
       </article>
 
@@ -719,17 +720,17 @@ export function SubscriberBilling({
         )}
         {discounts.map((discount) =>
           line === `discount-${discount.id}` ? (
-            <form key={discount.id} action={saveCustomerDiscount} className="stack" style={{ marginTop: 16 }}>
+            <KeepForm key={discount.id} action={saveCustomerDiscount} className="stack" style={{ marginTop: 16 }}>
               <input type="hidden" name="customer_id" value={person.id} />
               <input type="hidden" name="discount_id" value={discount.id} />
               <DiscountFields plans={plans} name={discount.name} applies={discount.applies_to} frequency={discount.frequency} mode={discount.mode} value={discount.value} />
               <SubmitButton pendingLabel="Saving…">Save discount</SubmitButton>
-            </form>
+            </KeepForm>
           ) : null,
         )}
         <details className="add-fold" {...(line === "add-discount" ? { open: true } : {})}>
           <summary>Add discount</summary>
-          <form action={saveCustomerDiscount} className="stack">
+          <KeepForm action={saveCustomerDiscount} className="stack">
           <input type="hidden" name="customer_id" value={person.id} />
           <label className="field">
             <span>Catalogue promo</span>
@@ -744,7 +745,7 @@ export function SubscriberBilling({
           </label>
           <DiscountFields plans={plans} name="" applies={plans[0] ? `plan:${plans[0].id}` : "invoice"} frequency="once" mode="amount" value={0} />
           <SubmitButton pendingLabel="Adding…">Add discount</SubmitButton>
-        </form>
+        </KeepForm>
         </details>
       </article>
       </>
@@ -797,7 +798,7 @@ export function SubscriberBilling({
         )}
         {payments.map((payment) =>
           line === `payment-${payment.id}` ? (
-            <form key={payment.id} action={updatePaymentDetails} className="stack" style={{ marginTop: 16 }}>
+            <KeepForm key={payment.id} action={updatePaymentDetails} className="stack" style={{ marginTop: 16 }}>
               <input type="hidden" name="customer_id" value={person.id} />
               <input type="hidden" name="payment_id" value={payment.id} />
               <div className="row-2">
@@ -821,7 +822,7 @@ export function SubscriberBilling({
                 <input name="note" maxLength={200} defaultValue={payment.note} />
               </label>
               <SubmitButton pendingLabel="Saving…">Save payment</SubmitButton>
-            </form>
+            </KeepForm>
           ) : null,
         )}
       </article>

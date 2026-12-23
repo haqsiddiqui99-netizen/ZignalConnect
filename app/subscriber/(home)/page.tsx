@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { changePassword, dismissOffer, markOfferInterest, setOfferOptOut } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, StatusPill } from "@/components/ui";
 import { billCycleLabel, nextRenewalDate } from "@/lib/bill-cycle";
@@ -260,7 +261,7 @@ export default async function PortalHome({
         </article>
         <article className="card">
           <h2>Password</h2>
-          <form action={changePassword} className="stack">
+          <KeepForm action={changePassword} className="stack">
             <label className="field">
               <span>Current password</span>
               <input name="current_password" type="password" autoComplete="current-password" required />
@@ -274,7 +275,7 @@ export default async function PortalHome({
               <input name="confirm_password" type="password" autoComplete="new-password" required minLength={6} />
             </label>
             <SubmitButton className="btn small">Update password</SubmitButton>
-          </form>
+          </KeepForm>
         </article>
       </section>
     </>

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { importCustomers } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
 import { requireRole } from "@/lib/auth";
@@ -62,7 +63,7 @@ export default async function ImportPage({
               <Link href="/provider/plans?tab=plan">Add a plan</Link>
             </p>
           ) : (
-            <form action={importCustomers} className="stack">
+            <KeepForm action={importCustomers} className="stack">
               <fieldset className="stack import-pay">
                 <legend>How will subscribers pay?</legend>
                 {provider?.collect_upi ? (
@@ -94,7 +95,7 @@ export default async function ImportPage({
                 <input name="workbook" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
               </label>
               <SubmitButton pendingLabel="Importing…">Import subscribers</SubmitButton>
-            </form>
+            </KeepForm>
           )}
           <div className="stack after-form">
             <strong>Use the template tabs.</strong>

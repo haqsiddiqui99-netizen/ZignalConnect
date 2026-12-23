@@ -1,15 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { ALSO } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 
-export function AddPromo({
-  code,
-  action,
-}: {
-  code?: string;
-  action: (formData: FormData) => void | Promise<void>;
-}) {
+/** Goes inside a KeepForm: Apply sends that form to its `promo` action, or to its own when it has only one. */
+export function AddPromo({ code }: { code?: string }) {
   const [open, setOpen] = useState(Boolean(code));
   if (!open) {
     return (
@@ -24,7 +20,7 @@ export function AddPromo({
         <span>Promo code (optional)</span>
         <input name="promo" defaultValue={code ?? ""} placeholder="Enter a code" autoComplete="off" />
       </label>
-      <SubmitButton className="btn small" formAction={action} formNoValidate pendingLabel="Checking…">
+      <SubmitButton className="btn small" name={ALSO} value="promo" formNoValidate pendingLabel="Checking…">
         Apply
       </SubmitButton>
     </div>

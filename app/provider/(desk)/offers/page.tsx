@@ -16,6 +16,7 @@ import {
   parseAudience,
   readAudience,
 } from "@/lib/queries";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
 
@@ -86,7 +87,7 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
 
       <article className="card">
         <h2>New offer</h2>
-        <form action={sendOffer} className="stack">
+        <KeepForm action={sendOffer} className="stack">
           <div className="row-2">
             <label className="field">
               <span>
@@ -280,7 +281,7 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
             <SubmitButton pendingLabel="Sending…">Send offer</SubmitButton>
           </div>
           <p className="fine">{sentToday} of 3 offers sent today.</p>
-        </form>
+        </KeepForm>
       </article>
 
       <article className="card">

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { replySupport } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { formatStamp } from "@/lib/format";
 import {
@@ -107,7 +108,7 @@ export function ZignalTickets({
         }}
       >
         {ticket ? (
-          <form action={replySupport} className="ticket-sheet">
+          <KeepForm action={replySupport} className="ticket-sheet">
             <input type="hidden" name="request_id" value={ticket.id} />
             <div className="ticket-sheet-head">
               <div>
@@ -138,7 +139,7 @@ export function ZignalTickets({
             <SubmitButton className="btn small" pendingLabel="Saving…">
               Save reply
             </SubmitButton>
-          </form>
+          </KeepForm>
         ) : null}
       </dialog>
     </>

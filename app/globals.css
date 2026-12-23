@@ -873,6 +873,12 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--forest); bo
 }
 .import-link { align-self: center; }
 .contents { display: contents; }
+.form-problem { grid-column: 1 / -1; }
+.form-problem .banner { margin: 0; }
+.filters > .form-problem, .promise-row .form-problem { flex: 0 0 100%; }
+.promise-row:has(.form-problem) { flex-wrap: wrap; }
+/* An earlier "Saved" message no longer describes the page once a form on it has a problem. */
+.app-main:has(.form-problem) .banner.good { display: none; }
 .form-actions {
   display: flex;
   align-items: center;
@@ -1278,6 +1284,11 @@ a.rowlink:hover { border-bottom-color: var(--ink); }
 .add-fold > summary::-webkit-details-marker { display: none; }
 .add-fold[open] > summary { margin-bottom: 14px; }
 .field small.fine { display: block; margin-top: 6px; }
+.field-note { display: block; margin-top: 6px; color: var(--muted); font-size: var(--text-fine); }
+.field-note:empty { display: none; }
+.field-note.ok { color: var(--good); }
+.field-note.bad { color: var(--bad); }
+.field input[aria-invalid="true"] { border-color: var(--bad); }
 .disconnect-panel {
   margin-top: 16px;
   padding: 16px;

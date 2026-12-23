@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { resetPortalPassword, sendReminder } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { SubscriberBilling } from "@/components/subscriber-billing";
 import { SubscriberForm } from "@/components/subscriber-form";
 import { SubscriberSheet } from "@/components/subscriber-sheet";
@@ -126,7 +127,7 @@ export default async function CustomerDetailPage({
           <article className="card">
             <h2>Send a reminder</h2>
             {person.reminders ? (
-              <form action={sendReminder} className="stack">
+              <KeepForm action={sendReminder} className="stack">
                 <input type="hidden" name="customer_id" value={person.id} />
                 <div className="remind-bar">
                   <label className="field">
@@ -160,7 +161,7 @@ export default async function CustomerDetailPage({
                 <SubmitButton className="btn" name="preset" value="custom" pendingLabel="Sending…">
                   Send custom reminder
                 </SubmitButton>
-              </form>
+              </KeepForm>
             ) : (
               <p className="fine">Payment reminders are off for this line. Turn them on from Account, then Edit.</p>
             )}
@@ -189,7 +190,7 @@ export default async function CustomerDetailPage({
         <article className="card desk-panel">
           <h2>Password reset</h2>
           <p className="fine">A link goes to {person.email}. The current password stays until they open it.</p>
-          <form action={resetPortalPassword} className="password-row">
+          <KeepForm action={resetPortalPassword} className="password-row">
             <input type="hidden" name="customer_id" value={person.id} />
             <label className="field">
               <span>Send the reset link by</span>
@@ -202,7 +203,7 @@ export default async function CustomerDetailPage({
             <SubmitButton className="btn primary" pendingLabel="Sending…">
               Send reset link
             </SubmitButton>
-          </form>
+          </KeepForm>
         </article>
       ) : null}
     </>

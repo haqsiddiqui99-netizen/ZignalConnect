@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { importPayments } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
 import { requireRole } from "@/lib/auth";
@@ -36,13 +37,13 @@ export default async function ImportPaymentsPage({
       <section className="split">
         <article className="card">
           <h2>Upload</h2>
-          <form action={importPayments} className="stack">
+          <KeepForm action={importPayments} className="stack">
             <label className="field">
               <span>Spreadsheet file</span>
               <input name="workbook" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
             </label>
             <SubmitButton pendingLabel="Importing…">Import payments</SubmitButton>
-          </form>
+          </KeepForm>
           <div className="stack after-form">
             <strong>Use the Payments tab.</strong>
             <ol className="fine info-list">

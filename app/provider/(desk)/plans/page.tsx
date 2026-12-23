@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { importCatalogue, saveChargeCatalogue, saveDiscountCatalogue, savePlan } from "@/lib/actions";
+import { KeepForm } from "@/components/keep-form";
 import { CatalogueTaxFields, DiscountAppliesFields } from "@/components/catalogue-fields";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
@@ -82,7 +83,7 @@ export default async function PlansPage({
                   <Link href="/provider/plans?tab=plan">Add a new plan instead</Link>
                 </p>
               ) : null}
-              <form action={savePlan} className="stack">
+              <KeepForm action={savePlan} className="stack">
                 {editingPlan ? <input type="hidden" name="plan_id" value={editingPlan.id} /> : null}
                 <label className="field">
                   <span>Name</span>
@@ -111,7 +112,7 @@ export default async function PlansPage({
                   <textarea name="description" defaultValue={editingPlan?.description ?? ""} placeholder="Who this plan is for." />
                 </label>
                 <SubmitButton pendingLabel={editingPlan ? "Saving…" : "Adding…"}>{editingPlan ? "Save plan" : "Add plan"}</SubmitButton>
-              </form>
+              </KeepForm>
             </>
           ) : null}
           {tab === "charge" ? (
@@ -122,7 +123,7 @@ export default async function PlansPage({
                   <Link href="/provider/plans?tab=charge">Add a new charge instead</Link>
                 </p>
               ) : null}
-              <form action={saveChargeCatalogue} className="stack">
+              <KeepForm action={saveChargeCatalogue} className="stack">
                 {editingCharge ? <input type="hidden" name="charge_id" value={editingCharge.id} /> : null}
                 <label className="field">
                   <span>Name</span>
@@ -151,7 +152,7 @@ export default async function PlansPage({
                   <CatalogueTaxFields included={!editingCharge || editingCharge.tax_included !== 0} percent={editingCharge?.tax_percent ?? 0} />
                 </div>
                 <SubmitButton pendingLabel={editingCharge ? "Saving…" : "Adding…"}>{editingCharge ? "Save charge" : "Add charge"}</SubmitButton>
-              </form>
+              </KeepForm>
             </>
           ) : null}
           {tab === "discount" ? (
@@ -162,7 +163,7 @@ export default async function PlansPage({
                   <Link href="/provider/plans?tab=discount">Add a new promo instead</Link>
                 </p>
               ) : null}
-              <form action={saveDiscountCatalogue} className="stack">
+              <KeepForm action={saveDiscountCatalogue} className="stack">
                 {editingDiscount ? <input type="hidden" name="discount_id" value={editingDiscount.id} /> : null}
                 <label className="field">
                   <span>Name</span>
@@ -195,7 +196,7 @@ export default async function PlansPage({
                 <SubmitButton pendingLabel={editingDiscount ? "Saving…" : "Adding…"}>
                   {editingDiscount ? "Save promo" : "Add promo"}
                 </SubmitButton>
-              </form>
+              </KeepForm>
             </>
           ) : null}
         </article>
@@ -204,7 +205,7 @@ export default async function PlansPage({
           <p className="fine">
             The template is one spreadsheet with three tabs: Internet Plan, One-time charge, and Promo &amp; Discounts. Each item has an optional code (RC001, NRC001, DSC001): if you leave it blank, we auto-generate it; if you provide one, we check it's not already used. Fill any tabs and upload the file. A name that already exists is skipped.
           </p>
-          <form action={importCatalogue} className="stack">
+          <KeepForm action={importCatalogue} className="stack">
             <input type="hidden" name="tab" value={tab} />
             <label className="field">
               <span>Spreadsheet file</span>
@@ -215,7 +216,7 @@ export default async function PlansPage({
               <textarea name="csv" placeholder="name,speed,price,data,description" />
             </label>
             <SubmitButton pendingLabel="Importing…">Import catalogue</SubmitButton>
-          </form>
+          </KeepForm>
           <div className="after-form">
             <h2>Last import</h2>
             {!report ? (

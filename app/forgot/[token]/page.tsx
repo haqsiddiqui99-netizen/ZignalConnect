@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { completePasswordReset } from "@/lib/actions";
 import { one } from "@/lib/db";
+import { KeepForm } from "@/components/keep-form";
 import { Banner } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
 
@@ -40,7 +41,7 @@ export default async function SetPasswordPage({
             <p className="fine">Choose a password of at least 6 characters. This link works only once.</p>
             <div style={{ height: 16 }} />
             <Banner error={error} />
-            <form action={completePasswordReset} className="stack">
+            <KeepForm action={completePasswordReset} className="stack">
               <input type="hidden" name="token" value={token} />
               <label className="field">
                 <span>New password</span>
@@ -51,7 +52,7 @@ export default async function SetPasswordPage({
                 <input name="confirm_password" type="password" autoComplete="new-password" required minLength={6} />
               </label>
               <SubmitButton>Save password</SubmitButton>
-            </form>
+            </KeepForm>
           </>
         )}
         <p className="fine" style={{ marginTop: 14 }}>
