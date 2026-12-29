@@ -5,7 +5,7 @@ Set these on Railway, then run the smoke test at the bottom.
 ## Must have before the first ISP
 
 - [ ] **Persistent volume** mounted at `/app/data`. The database is `data/lumen.db`; without a volume every redeploy erases all ISP data.
-- [ ] **Daily backup** of `data/lumen.db`.
+- [ ] **Backups outside the server**: the app copies the database every day into `data/backups`, but that is on the same volume. Follow `docs/BACKUPS.md` to send each copy to a private bucket as well.
 - [ ] **Mail** so desk owners can sign in (they get a 6-digit code by email after the password):
   - `RESEND_API_KEY`
   - `SMTP_FROM` (an address on a domain verified in Resend)

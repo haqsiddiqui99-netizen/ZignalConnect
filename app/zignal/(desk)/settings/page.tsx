@@ -1,5 +1,6 @@
-import { changeOperatorPassword, resetOperatorCode, restorePlanCoupon, retirePlanCoupon, saveOperatorSettings, savePlanCoupon, savePlatformProfile } from "@/lib/actions";
+import { backUpDatabase, changeOperatorPassword, resetOperatorCode, restorePlanCoupon, retirePlanCoupon, saveOperatorSettings, savePlanCoupon, savePlatformProfile } from "@/lib/actions";
 import { requireOperator } from "@/lib/auth";
+import { backupStatus } from "@/lib/backup";
 import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
@@ -8,6 +9,8 @@ import { getPlatformProfile, listOpenDesks, listPlanCoupons } from "@/lib/querie
 import { INDIAN_STATES } from "@/lib/tax";
 
 export const metadata = { title: "Settings" };
+
+const BACKUP_KIND = { daily: "Daily", manual: "Made by hand", update: "Before an update" };
 
 export default async function OperatorSettings({
   searchParams,
@@ -19,6 +22,7 @@ export default async function OperatorSettings({
   const company = getPlatformProfile();
   const coupons = listPlanCoupons();
   const desks = listOpenDesks();
+  const backups = backupStatus();
 
   return (
     <>
@@ -81,6 +85,44 @@ export default async function OperatorSettings({
           </details>
         </article>
       </section>
+      <article className="card" style={{ maxWidth: 720 }}>
+        <h2>Database backups</h2>
+        <p className="fine">
+          A copy of every ISP&apos;s data is made each day and before each update. The last 14 daily copies stay on the server.
+        </p>
+        {backups.bucket ? null : (
+          <p>
+            <strong>These copies are only on this server.</strong> If its storage is lost, they are lost too. Set the BACKUP_S3 variables to keep a
+            copy outside it. Until then, download one regularly.
+          </p>
+        )}
+        {backups.ownKey ? null : (
+          <p>
+            <strong>DATA_KEY is not set.</strong> If the server&apos;s storage is lost, bank details and router passwords in a backup cannot be read.
+          </p>
+        )}
+        <form action={backUpDatabase}>
+          <SubmitButton className="btn small" pendingLabel="Backing up…">
+            Back up now
+          </SubmitButton>
+        </form>
+        {backups.files.length === 0 ? <p className="fine">No backup has been made yet.</p> : null}
+        <div className="list" style={{ marginTop: 16 }}>
+          {backups.files.map((file) => (
+            <div key={file.name} className="reminder">
+              <strong>{formatStamp(file.stamp)}</strong>
+              <span className="fine" style={{ display: "block" }}>
+                {BACKUP_KIND[file.kind]} · {Math.max(1, Math.round(file.size / 1024)).toLocaleString("en-IN")} KB
+                {backups.bucket ? (file.sentAt ? " · Also outside the server" : " · Not sent outside the server yet") : ""}
+              </span>
+              <a href={`/zignal/backup/${file.name}`} download>
+                Download
+              </a>
+            </div>
+          ))}
+        </div>
+        <p className="fine">A backup holds every ISP&apos;s customer details. Keep downloads somewhere private.</p>
+      </article>
       <article className="card" style={{ maxWidth: 720 }}>
         <h2>Receipt details</h2>
         <p className="fine">

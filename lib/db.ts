@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { DEMO_ADMIN, DEMO_OPERATOR } from "@/lib/demo";
+import { makeBackup, swapInRestore } from "@/lib/backup-file";
 import { firstRenewal, renewalAfterBill, renewalBefore } from "@/lib/bill-cycle";
 import { addDays, addMonths, isDate, nowStamp, todayISO } from "@/lib/format";
 import { hashPassword, verifyPassword } from "@/lib/password";
@@ -17,12 +18,27 @@ const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: 
 function openDatabase() {
   const dir = path.join(process.cwd(), "data");
   fs.mkdirSync(dir, { recursive: true });
+  swapInRestore();
   const db = new DatabaseSync(path.join(dir, "lumen.db"));
   db.exec("PRAGMA foreign_keys = ON");
   db.exec("PRAGMA busy_timeout = 3000");
+  backUpBeforeUpdate(db);
   migrate(db);
   seed(db);
+  db.exec(`PRAGMA user_version = ${SCHEMA}`);
   return db;
+}
+
+/** The file remembers which version last opened it, so a copy is made only when a newer one is about to change it. */
+function backUpBeforeUpdate(db: DatabaseSync) {
+  const { user_version: version } = db.prepare("PRAGMA user_version").get() as { user_version: number };
+  if (version >= SCHEMA || !db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'users'").get()) return;
+  try {
+    makeBackup(db, "update");
+  } catch (error) {
+    // A full disk must not keep the whole site down.
+    console.error("backup: no copy was made before the update.", error);
+  }
 }
 
 export function getDb() {

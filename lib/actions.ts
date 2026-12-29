@@ -68,6 +68,7 @@ import { promiseAllowed, promiseWindow, renewalAfterPayment } from "@/lib/promis
 import { nextDeskFeeDate, postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { billClock, blankChargeAmount, extraPlanSettlement, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
+import { backUpNow } from "@/lib/backup";
 import { applyPayment, cancelPayment, closeBill, openBill, withReceived } from "@/lib/balance";
 import { billingSnapshot, recordBillingChanges, recordPaymentChange, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
 import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
@@ -3722,6 +3723,19 @@ export async function retirePlanCoupon(formData: FormData) {
   run("UPDATE plan_coupons SET active = 0, deactivated_at = ? WHERE id = ? AND active = 1", nowStamp(), id);
   refresh();
   go("/zignal/settings", { notice: "Promo turned off." });
+}
+
+export async function backUpDatabase() {
+  await requireOperator();
+  let problem = "";
+  try {
+    await backUpNow();
+  } catch (error) {
+    problem = error instanceof Error ? error.message : "Unknown problem.";
+  }
+  refresh();
+  if (problem) go("/zignal/settings", { error: `The backup did not finish. ${problem}` });
+  go("/zignal/settings", { notice: "Backup made." });
 }
 
 export async function restorePlanCoupon(formData: FormData) {
