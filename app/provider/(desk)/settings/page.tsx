@@ -9,6 +9,7 @@ import {
   saveReminderMessages,
 } from "@/lib/actions";
 import { KeepForm } from "@/components/keep-form";
+import { MIN_PASSWORD, PASSWORD_HINT } from "@/lib/password-rule";
 import { DeskQuitPanel } from "@/components/desk-quit";
 import { requireRole } from "@/lib/auth";
 import { settleDesk } from "@/lib/desk-close";
@@ -91,11 +92,12 @@ export default async function DeskSettings({
             </label>
             <label className="field">
               <span>New password</span>
-              <input name="new_password" type="password" autoComplete="new-password" required minLength={6} />
+              <input name="new_password" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} />
+              <span className="fine">{PASSWORD_HINT.desk}</span>
             </label>
             <label className="field">
               <span>Confirm</span>
-              <input name="confirm_password" type="password" autoComplete="new-password" required minLength={6} />
+              <input name="confirm_password" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} />
             </label>
             <SubmitButton className="btn small">Update password</SubmitButton>
           </KeepForm>

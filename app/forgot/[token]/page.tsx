@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { completePasswordReset } from "@/lib/actions";
 import { one } from "@/lib/db";
+import { MIN_PASSWORD, PASSWORD_HINT } from "@/lib/password-rule";
 import { KeepForm } from "@/components/keep-form";
 import { Banner } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
@@ -12,7 +13,12 @@ export const metadata = { title: "Set a new password" };
 function resetRow(token: string) {
   if (!token || token.length > 128) return undefined;
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-  return one<{ expires_at: string }>("SELECT expires_at FROM password_resets WHERE token_hash = ?", tokenHash);
+  return one<{ expires_at: string; role: string | null }>(
+    `SELECT r.expires_at, u.role FROM password_resets r
+     LEFT JOIN users u ON u.id = r.user_id AND r.account_kind = 'desk'
+     WHERE r.token_hash = ?`,
+    tokenHash,
+  );
 }
 
 export default async function SetPasswordPage({
@@ -38,18 +44,18 @@ export default async function SetPasswordPage({
           </p>
         ) : (
           <>
-            <p className="fine">Choose a password of at least 6 characters. This link works only once.</p>
+            <p className="fine">{PASSWORD_HINT[row.role === "customer" ? "subscriber" : "desk"]} This link works only once.</p>
             <div style={{ height: 16 }} />
             <Banner error={error} />
             <KeepForm action={completePasswordReset} className="stack">
               <input type="hidden" name="token" value={token} />
               <label className="field">
                 <span>New password</span>
-                <input name="new_password" type="password" autoComplete="new-password" required minLength={6} />
+                <input name="new_password" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} />
               </label>
               <label className="field">
                 <span>Confirm</span>
-                <input name="confirm_password" type="password" autoComplete="new-password" required minLength={6} />
+                <input name="confirm_password" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} />
               </label>
               <SubmitButton>Save password</SubmitButton>
             </KeepForm>

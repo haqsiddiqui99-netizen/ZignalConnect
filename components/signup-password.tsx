@@ -1,18 +1,11 @@
 "use client";
 
 import { useState } from "react";
-
-const RULES = [
-  { key: "length", label: "At least 8 characters", test: (password: string) => password.length >= 8 },
-  { key: "lower", label: "lower letter", test: (password: string) => /[a-z]/.test(password) },
-  { key: "upper", label: "upper letter", test: (password: string) => /[A-Z]/.test(password) },
-  { key: "number", label: "number", test: (password: string) => /\d/.test(password) },
-  { key: "symbol", label: "special character", test: (password: string) => /[^A-Za-z0-9]/.test(password) },
-] as const;
+import { MIN_PASSWORD, PASSWORD_RULES } from "@/lib/password-rule";
 
 function strengthOf(password: string) {
-  const kinds = RULES.filter((rule) => rule.key !== "length" && rule.test(password)).length;
-  if (password.length < 8 || kinds < 2) return { label: "Weak", tone: "weak" };
+  const kinds = PASSWORD_RULES.filter((rule) => rule.key !== "length" && rule.test(password)).length;
+  if (password.length < MIN_PASSWORD || kinds < 2) return { label: "Weak", tone: "weak" };
   if (kinds < 4) return { label: "Fair", tone: "fair" };
   return { label: "Strong", tone: "strong" };
 }
@@ -23,7 +16,7 @@ export function SignupPassword() {
   const [visible, setVisible] = useState(false);
   const strength = strengthOf(password);
   const lengthWord = password.length === 1 ? "1 character" : `${password.length} characters`;
-  const lengthStatus = password.length >= 8 ? "Long enough" : "Too short";
+  const lengthStatus = password.length >= MIN_PASSWORD ? "Long enough" : "Too short";
   const matches = confirm.length > 0 && password === confirm;
 
   return (
@@ -38,7 +31,7 @@ export function SignupPassword() {
             type={visible ? "text" : "password"}
             autoComplete="new-password"
             required
-            minLength={8}
+            minLength={MIN_PASSWORD}
             value={password}
             onChange={(event) => {
               setPassword(event.target.value);
@@ -69,11 +62,11 @@ export function SignupPassword() {
           ) : null}
         </div>
         <p className="fine password-status">
-          {lengthWord} : <strong className={password.length >= 8 ? "strong" : "weak"}>{lengthStatus}</strong>, Strength:{" "}
+          {lengthWord} : <strong className={password.length >= MIN_PASSWORD ? "strong" : "weak"}>{lengthStatus}</strong>, Strength:{" "}
           <strong className={strength.tone}>{strength.label}</strong>
         </p>
         <p className="password-rules">
-          {RULES.map((rule) => (
+          {PASSWORD_RULES.map((rule) => (
             <span key={rule.key} className={rule.test(password) ? "met" : undefined}>
               {rule.label}
             </span>
@@ -89,7 +82,7 @@ export function SignupPassword() {
           type="password"
           autoComplete="new-password"
           required
-          minLength={8}
+          minLength={MIN_PASSWORD}
           value={confirm}
           onChange={(event) => setConfirm(event.target.value)}
         />

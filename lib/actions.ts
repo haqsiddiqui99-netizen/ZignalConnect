@@ -43,6 +43,7 @@ import { sendWhatsAppCode, whatsAppRemindersReady } from "@/lib/whatsapp";
 import { dueJob, sendWhatsAppReminders } from "@/lib/whatsapp-reminders";
 import { deskClosedMessage, latestQuitDate, settleDesk } from "@/lib/desk-close";
 import { hashPassword, newSubscriberPassword, verifyPassword } from "@/lib/password";
+import { passwordProblem } from "@/lib/password-rule";
 import { addHit, clearHits, clientIp, HOUR, isBlocked, MINUTE } from "@/lib/rate-limit";
 import { seal } from "@/lib/secret-box";
 import { complaintCode, complaintIsFinished, isComplaintStatus, slaHoursFor } from "@/lib/complaints";
@@ -878,7 +879,6 @@ export async function completePasswordReset(formData: FormData) {
   const nextPassword = String(formData.get("new_password") ?? "");
   const confirm = String(formData.get("confirm_password") ?? "");
   const back = `/forgot/${encodeURIComponent(token)}`;
-  if (nextPassword.length < 6) go(back, { error: "Use at least 6 characters for the new password." });
   if (nextPassword !== confirm) go(back, { error: "The new password and confirmation do not match." });
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
   const row = one<{ id: number; user_id: number; expires_at: string; account_kind: string; role: "admin" | "customer" | null }>(
@@ -892,6 +892,8 @@ export async function completePasswordReset(formData: FormData) {
     if (row) run("DELETE FROM password_resets WHERE id = ?", row.id);
     go("/forgot", { error: "That reset link has expired. Start again." });
   }
+  const problem = passwordProblem(nextPassword, row.role === "customer" ? "subscriber" : "desk");
+  if (problem) go(back, { error: problem });
   if (row.account_kind === "operator") {
     savePassword(row.user_id, "operator", nextPassword);
     refresh();
@@ -2065,7 +2067,9 @@ export async function changePassword(formData: FormData) {
   if (!user || !verifyPassword(currentPassword, user.password_hash)) {
     go("/subscriber", { error: "The current password does not match." });
   }
-  if (nextPassword.length < 6) go("/subscriber", { error: "Use at least 6 characters for the new password." });
+  const problem = passwordProblem(nextPassword, "subscriber");
+  if (problem) go("/subscriber", { error: problem });
+  if (nextPassword === currentPassword) go("/subscriber", { error: "Choose a password that is different from the current one." });
   if (nextPassword !== confirm) go("/subscriber", { error: "The new password and confirmation do not match." });
   savePassword(session.uid, "desk", nextPassword);
   await setSession(session.uid);
@@ -2096,9 +2100,8 @@ export async function registerProvider(
   if (isp.length < 2) return { error: "Enter your ISP name." };
   if (name.length < 2) return { error: "Enter your name." };
   if (!/^\S+@\S+\.\S+$/.test(email)) return { error: "Enter a valid email." };
-  if (password.length < 8 || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
-    return { error: "Use at least 8 characters, with a lower letter, an upper letter, a number, and a special character." };
-  }
+  const weak = passwordProblem(password, "desk");
+  if (weak) return { error: weak };
   if (password !== confirm) return { error: "Type the same password in both boxes." };
   if (!/^[A-Z]{2}$/.test(logo)) return { error: "Enter a 2-letter logo." };
   if (address.length < 3) return { error: "Enter the office address." };
@@ -4406,7 +4409,9 @@ export async function changeDeskPassword(formData: FormData) {
   if (!user || !verifyPassword(currentPassword, user.password_hash)) {
     go("/provider/settings", { error: "The current password does not match." });
   }
-  if (nextPassword.length < 6) go("/provider/settings", { error: "Use at least 6 characters for the new password." });
+  const problem = passwordProblem(nextPassword, "desk");
+  if (problem) go("/provider/settings", { error: problem });
+  if (nextPassword === currentPassword) go("/provider/settings", { error: "Choose a password that is different from the current one." });
   if (nextPassword !== confirm) go("/provider/settings", { error: "The new password and confirmation do not match." });
   savePassword(session.uid, "desk", nextPassword);
   await setSession(session.uid);
@@ -4434,7 +4439,9 @@ export async function changeOperatorPassword(formData: FormData) {
   if (!user || !verifyPassword(currentPassword, user.password_hash)) {
     go("/zignal/settings", { error: "The current password does not match." });
   }
-  if (nextPassword.length < 6) go("/zignal/settings", { error: "Use at least 6 characters for the new password." });
+  const problem = passwordProblem(nextPassword, "desk");
+  if (problem) go("/zignal/settings", { error: problem });
+  if (nextPassword === currentPassword) go("/zignal/settings", { error: "Choose a password that is different from the current one." });
   if (nextPassword !== confirm) go("/zignal/settings", { error: "The new password and confirmation do not match." });
   savePassword(session.uid, "operator", nextPassword);
   await setSession(session.uid, "operator");

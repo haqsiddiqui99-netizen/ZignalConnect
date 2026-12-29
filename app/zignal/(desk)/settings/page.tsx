@@ -2,6 +2,7 @@ import { backUpDatabase, changeOperatorPassword, resetOperatorCode, restorePlanC
 import { requireOperator } from "@/lib/auth";
 import { backupStatus } from "@/lib/backup";
 import { KeepForm } from "@/components/keep-form";
+import { MIN_PASSWORD, PASSWORD_HINT } from "@/lib/password-rule";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
 import { formatInr, formatStamp } from "@/lib/format";
@@ -64,11 +65,12 @@ export default async function OperatorSettings({
             </label>
             <label className="field">
               <span>New password</span>
-              <input name="new_password" type="password" autoComplete="new-password" required minLength={6} />
+              <input name="new_password" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} />
+              <span className="fine">{PASSWORD_HINT.desk}</span>
             </label>
             <label className="field">
               <span>Confirm</span>
-              <input name="confirm_password" type="password" autoComplete="new-password" required minLength={6} />
+              <input name="confirm_password" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} />
             </label>
             <SubmitButton className="btn small">Update password</SubmitButton>
           </KeepForm>

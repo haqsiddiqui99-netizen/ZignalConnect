@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { changePassword, dismissOffer, markOfferInterest, setOfferOptOut } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
 import { KeepForm } from "@/components/keep-form";
+import { MIN_PASSWORD, PASSWORD_HINT } from "@/lib/password-rule";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, StatusPill } from "@/components/ui";
 import { billCycleLabel, nextRenewalDate } from "@/lib/bill-cycle";
@@ -268,11 +269,12 @@ export default async function PortalHome({
             </label>
             <label className="field">
               <span>New password</span>
-              <input name="new_password" type="password" autoComplete="new-password" required minLength={6} />
+              <input name="new_password" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} />
+              <span className="fine">{PASSWORD_HINT.subscriber}</span>
             </label>
             <label className="field">
               <span>Confirm</span>
-              <input name="confirm_password" type="password" autoComplete="new-password" required minLength={6} />
+              <input name="confirm_password" type="password" autoComplete="new-password" required minLength={MIN_PASSWORD} />
             </label>
             <SubmitButton className="btn small">Update password</SubmitButton>
           </KeepForm>
