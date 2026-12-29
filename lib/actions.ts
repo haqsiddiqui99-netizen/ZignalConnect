@@ -71,6 +71,7 @@ import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { billClock, blankChargeAmount, extraPlanSettlement, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { backUpNow } from "@/lib/backup";
 import { applyPayment, cancelPayment, closeBill, openBill, withReceived } from "@/lib/balance";
+import { claimCheck, settleClaim } from "@/lib/upi-claim";
 import { billingSnapshot, recordBillingChanges, recordPaymentChange, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
 import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
 import { readCustomerWorkbook } from "@/lib/customer-book";
@@ -1886,23 +1887,23 @@ export async function confirmUpiPayment(formData: FormData) {
       error: `${claim.customer_name}'s line was renewed after this UPI payment was sent. Check the bank, then reject it or record it on the subscriber.`,
     });
   }
-  const paymentId = settleSubscriberBill(current, {
-    amount: claim.amount,
-    method: "UPI",
-    reference: claim.utr,
-    note: [`UPI reference ${claim.utr}, confirmed by ${session.name}`, claim.promo_name ? `Promo ${claim.promo_name}` : ""].filter(Boolean).join(". "),
-    lineItems: claim.line_items,
-  });
-  run(
-    "UPDATE upi_claims SET status = 'confirmed', decided_at = ?, decided_by = ?, payment_id = ? WHERE id = ?",
-    nowStamp(),
-    session.name,
-    paymentId,
-    claim.id,
-  );
-  if (current.status !== "active") await syncNetworkLine(session.providerId, current.line_name, true, { quietIfIdle: true });
+  const { gap } = claimCheck(current, claim);
+  // The page showed how this payment compares with the bill. If that moved since, the desk looks again before deciding.
+  if (Number(formData.get("gap")) !== gap) {
+    refresh();
+    go("/provider", { error: `${claim.customer_name}'s bill changed just now. Check the UPI payment again, then confirm.` });
+  }
+  const { kind, left } = settleClaim(current, claim, session.name);
+  if (kind === "full" && current.status !== "active") await syncNetworkLine(session.providerId, current.line_name, true, { quietIfIdle: true });
   refresh();
-  go("/provider", { notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed. The renewal moved and the receipt is issued.` });
+  if (kind === "partial") {
+    const cut = current.disconnect_unpaid && current.status === "active" && current.renew_date < todayISO() ? " Disconnect on non-pay is on, so the line turns off unless the rest is paid or promised." : "";
+    go("/provider", {
+      notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed as a part payment. ${formatInr(left)} is still due, so the renewal did not move.${cut}`,
+    });
+  }
+  const extra = gap < 0 ? ` It was ${formatInr(-gap)} more than the bill, which is written in the payment's note.` : "";
+  go("/provider", { notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed. The renewal moved and the receipt is issued.${extra}` });
 }
 
 export async function rejectUpiPayment(formData: FormData) {

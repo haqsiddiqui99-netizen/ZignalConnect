@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { confirmUpiPayment, rejectUpiPayment } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
+import { claimCheck } from "@/lib/upi-claim";
 import { BILL_TERMS, OVERAGE_RATE, isBillTerm, limitLabel, planForBook, termQuote, type BillTerm } from "@/lib/entitlements";
 import { formatDate, formatInr, formatSpeed, formatStamp, greeting } from "@/lib/format";
 import {
   dashboard,
   getPlatformProfile,
+  getSubscriber,
   getProvider,
   getUsage,
   listComplaints,
@@ -30,7 +32,10 @@ export default async function AdminHome({
   const query = await searchParams;
   syncDeskOverflow(session.providerId);
   const provider = getProvider(session.providerId);
-  const claims = listPendingUpiClaims(session.providerId);
+  const claims = listPendingUpiClaims(session.providerId).map((claim) => {
+    const person = getSubscriber(claim.customer_id, session.providerId);
+    return { ...claim, check: person ? claimCheck(person, claim) : null };
+  });
   const stats = dashboard(session.providerId);
   const usage = getUsage(session.providerId);
   const plans = listPlans(session.providerId);
@@ -131,7 +136,7 @@ export default async function AdminHome({
           <h2>UPI awaiting confirmation</h2>
           <p className="fine">
             These subscribers paid your UPI ID and sent the reference. Check that the amount reached your bank or UPI app, then confirm. Confirming moves the
-            renewal and issues the receipt. Reject leaves the renewal unchanged.
+            renewal and issues the receipt, unless the bill has grown since they paid. Reject leaves the renewal unchanged.
           </p>
           <div className="table-wrap">
             <table>
@@ -155,7 +160,10 @@ export default async function AdminHome({
                         <LineId id={claim.customer_id} />
                       </div>
                     </td>
-                    <td className="num">{formatInr(claim.amount)}</td>
+                    <td className="num">
+                      {formatInr(claim.amount)}
+                      {claim.check ? <ClaimNote check={claim.check} /> : null}
+                    </td>
                     <td>
                       {claim.utr}
                       {claim.promo_name ? <div className="fine">Promo {claim.promo_name}</div> : null}
@@ -165,8 +173,13 @@ export default async function AdminHome({
                       <div className="claim-actions">
                         <form action={confirmUpiPayment}>
                           <input type="hidden" name="claim_id" value={claim.id} />
+                          <input type="hidden" name="gap" value={claim.check?.gap ?? 0} />
                           <SubmitButton className="btn small primary" pendingLabel="Confirming…">
-                            Confirm
+                            {!claim.check || claim.check.renewed || claim.check.gap === 0
+                              ? "Confirm"
+                              : claim.check.gap > 0
+                                ? "Confirm part payment"
+                                : `Confirm with ${formatInr(-claim.check.gap)} extra`}
                           </SubmitButton>
                         </form>
                         <form action={rejectUpiPayment}>
@@ -337,4 +350,12 @@ export default async function AdminHome({
       </section>
     </>
   );
+}
+
+/** Said only when the bill is not what the subscriber paid. */
+function ClaimNote({ check }: { check: { gap: number; renewed: boolean } }) {
+  if (check.renewed) return <div className="fine">This bill was renewed after they paid.</div>;
+  if (check.gap > 0) return <div className="fine">The bill grew after they paid. {formatInr(check.gap)} will still be due.</div>;
+  if (check.gap < 0) return <div className="fine">This is {formatInr(-check.gap)} more than the bill now. Return it, or confirm with the extra.</div>;
+  return null;
 }
