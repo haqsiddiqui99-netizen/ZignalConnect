@@ -12,7 +12,7 @@ import { promoOff } from "@/lib/checkout";
 import { allows } from "@/lib/entitlements";
 import { billCycleAdvance, billCycleLabel, nextRenewalDate } from "@/lib/bill-cycle";
 import { openBill } from "@/lib/balance";
-import { billTaxNote, chargeSummary, discountSummary, openCharges } from "@/lib/charges";
+import { billTaxNote } from "@/lib/charges";
 import { connectionId, formatDate, formatInr, formatSpeed, formatStamp, todayISO } from "@/lib/format";
 import {
   collectOptions,
@@ -47,8 +47,7 @@ export default async function PayPage({
   const provider = getProvider(session.providerId);
   const ways = collectOptions(provider);
   const bill = openBill(person);
-  const { discounts, extraPlans, due, balance } = bill;
-  const extras = openCharges(bill.charges);
+  const { discounts, due, balance } = bill;
   const promo = query.promo ? findCataloguePromo(session.providerId, query.promo) : undefined;
   const promoMode = promo?.mode === "percent" || promo?.mode === "amount" ? promo.mode : undefined;
   const already = promo ? discounts.some((discount) => discount.name.toLowerCase() === promo.name.toLowerCase()) : false;
@@ -110,12 +109,8 @@ export default async function PayPage({
         <div className="pay-body">
           <p className="pay-note">
             A confirmed payment moves the renewal {billCycleAdvance(person.bill_cycle)} ahead, to {formatDate(nextDate)}, and the receipt is issued then.
-            {extras.length > 0 ? ` This bill adds ${extras.map((charge) => chargeSummary(charge)).join(", ")}.` : ""}
-            {extraPlans.length > 0
-              ? ` Also ${extraPlans.map((plan) => `${plan.plan_name} (${billCycleLabel(plan.bill_cycle).toLowerCase()})`).join(", ")}.`
-              : ""}
-            {billTaxNote(person)}
-            {discounts.length > 0 ? ` Discounts: ${discounts.map((discount) => discountSummary(discount)).join(", ")}.` : ""}
+            {bill.lines.length > 1 ? ` This bill: ${bill.lines.map((line) => `${line.description} ${formatInr(line.amount)}`).join("; ")}.` : ""}
+            {billTaxNote(bill.tax)}
           </p>
           {showGateway ? (
             <KeepForm action={payBill} actions={{ promo: applySubscriberPromo }} className="pay-form">

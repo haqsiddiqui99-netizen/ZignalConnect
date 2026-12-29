@@ -60,7 +60,7 @@ export function billingSnapshot(customerId: number): BillingSnapshot {
      FROM customers c JOIN plans p ON p.id = c.plan_id WHERE c.id = ?`,
     customerId,
   );
-  if (main) lines.set("plan", planLine("Main plan", main, main.price));
+  if (main) lines.set("plan", planLine("Main plan", main, cycleAmount(main.price, main.cycle)));
   const extras = many<PlanRow>(
     `SELECT e.id, CASE WHEN e.label <> '' THEN e.label ELSE p.name END AS name, p.price, e.bill_cycle AS cycle, e.amount,
        e.tax_included, e.tax_percent, e.activated_on AS activated, e.renews_on AS renews

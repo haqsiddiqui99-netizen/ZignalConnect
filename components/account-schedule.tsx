@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BILL_CYCLES, billCycleAdvance, renewalAfterInstallation } from "@/lib/bill-cycle";
+import { billCycleAdvance, billCycleLabel, renewalAfterInstallation } from "@/lib/bill-cycle";
 
 export function AccountSchedule({
   cycle,
@@ -17,6 +17,7 @@ export function AccountSchedule({
   const [billCycle, setBillCycle] = useState(cycle);
   const [installed, setInstalled] = useState(installation);
   const [renews, setRenews] = useState(renewal);
+  const root = useRef<HTMLDivElement>(null);
   const previous = useRef({ installed: installation, billCycle: cycle });
 
   useEffect(() => {
@@ -25,27 +26,39 @@ export function AccountSchedule({
     setRenews(renewalAfterInstallation(installed, billCycle));
   }, [installed, billCycle]);
 
+  // A new account is billed by its first internet plan, chosen higher up in the same form.
+  useEffect(() => {
+    const form = root.current?.closest("form");
+    if (!form || !form.querySelector('[name="plan_cycle"]')) return;
+    const follow = () =>
+      requestAnimationFrame(() => {
+        const first = form.querySelector<HTMLSelectElement>('[name="plan_cycle"]');
+        if (first) setBillCycle(first.value);
+      });
+    follow();
+    form.addEventListener("change", follow);
+    form.addEventListener("click", follow);
+    return () => {
+      form.removeEventListener("change", follow);
+      form.removeEventListener("click", follow);
+    };
+  }, []);
+
   return (
     <>
-      <div className={children ? "account-meta" : "row-2"}>
+      <div ref={root} className={children ? "account-meta" : "row-2"}>
         {children}
         <label className="field">
-          <span>
-            Bill cycle <i className="req" aria-hidden="true">*</i>
-          </span>
-          <select name="bill_cycle" required value={billCycle} onChange={(event) => setBillCycle(event.target.value)}>
-            {BILL_CYCLES.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
-            ))}
-          </select>
+          <span>Bill cycle</span>
+          <input value={billCycleLabel(billCycle)} disabled />
+          <input type="hidden" name="bill_cycle" value={billCycle} />
+          <small className="fine">{children ? "Follows the first internet plan's frequency." : "Follows the main plan. To change it, use Change Plan under Active plans."}</small>
         </label>
       </div>
       {children ? (
         <p className="fine">
           Goods and Services Tax (GST) at a standard rate of 18% is charged on all internet, mobile data, and broadband
-          telecom services in India.
+          telecom services in India. A plan or charge with its own added tax is not taxed again by Tax on invoice.
         </p>
       ) : null}
       <div className="row-2">

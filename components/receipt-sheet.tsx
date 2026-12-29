@@ -1,5 +1,6 @@
+import { Fragment } from "react";
 import { formatInr } from "@/lib/format";
-import { gstIncluded, inrWords } from "@/lib/tax";
+import { gstIncluded, inrWords, type InvoiceTotals } from "@/lib/tax";
 
 export type ReceiptDoc = {
   title: string;
@@ -18,6 +19,8 @@ export type ReceiptDoc = {
   cgst: number;
   sgst: number;
   igst: number;
+  /** The bill's own tax by rate. Its tax lines are among `lines`, so they add up to the total as they are. */
+  taxes?: InvoiceTotals["taxes"];
   total: number;
   gstMode: "none" | "cgst" | "igst";
   method: string;
@@ -63,6 +66,7 @@ function scaleLines(lines: ReceiptDoc["lines"], target: number) {
 }
 
 function withGst(doc: ReceiptDoc): ReceiptDoc {
+  if (doc.taxes) return doc;
   const taxLine = /^(tax |cgst |sgst |igst )/i;
   const taxLines = doc.lines.filter((line) => taxLine.test(line.description));
   const goods = doc.lines.filter((line) => !taxLine.test(line.description));
@@ -158,18 +162,18 @@ export function ReceiptSheet({ doc }: { doc: ReceiptDoc }) {
             <td>Taxable value</td>
             <td className="num">{formatInr(doc.taxable, 2)}</td>
           </tr>
-          {doc.gstMode === "cgst" ? (
-            <>
+          {(doc.taxes ?? (doc.gstMode === "cgst" ? [{ rate: 18, cgst: doc.cgst, sgst: doc.sgst }] : [])).map((tax) => (
+            <Fragment key={tax.rate}>
               <tr>
-                <td>CGST 9%</td>
-                <td className="num">{formatInr(doc.cgst, 2)}</td>
+                <td>CGST {tax.rate / 2}%</td>
+                <td className="num">{formatInr(tax.cgst, 2)}</td>
               </tr>
               <tr>
-                <td>SGST 9%</td>
-                <td className="num">{formatInr(doc.sgst, 2)}</td>
+                <td>SGST {tax.rate / 2}%</td>
+                <td className="num">{formatInr(tax.sgst, 2)}</td>
               </tr>
-            </>
-          ) : null}
+            </Fragment>
+          ))}
           <tr className="grand">
             <td>Total</td>
             <td className="num">{formatInr(doc.total, 2)}</td>

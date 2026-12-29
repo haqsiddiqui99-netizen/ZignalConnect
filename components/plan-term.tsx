@@ -1,12 +1,13 @@
 "use client";
 
 import { type ReactNode, useState } from "react";
-import { BILL_CYCLES, billCycleAdvance, renewalAfterEdit } from "@/lib/bill-cycle";
+import { BILL_CYCLES, billCycleAdvance, renewalAfterEdit, renewalAfterInstallation, type BillClock } from "@/lib/bill-cycle";
 
 export function PlanTerm({
   frequency,
   activated,
   renewal = "",
+  bill,
   amount,
   children,
 }: {
@@ -14,17 +15,21 @@ export function PlanTerm({
   activated: string;
   /** The renewal date now, when editing a plan. */
   renewal?: string;
+  /** The account's bill, for an extra plan. */
+  bill?: BillClock;
   amount: ReactNode;
   children?: ReactNode;
 }) {
   const [cycle, setCycle] = useState(frequency || "monthly");
   const [installed, setInstalled] = useState(activated);
-  const renews = installed ? renewalAfterEdit({ activated, cycle: frequency, renews: renewal }, installed, cycle) : "";
+  const renews = installed ? renewalAfterEdit({ activated, cycle: frequency, renews: renewal }, installed, cycle, bill) : "";
   const advance = billCycleAdvance(cycle);
   const kept = renewal !== "" && installed === activated && cycle === frequency;
   const hint = kept
     ? "Stays the same unless you change the activation date or frequency."
-    : `${advance.charAt(0).toUpperCase()}${advance.slice(1)} after the activation date.`;
+    : installed && renews !== renewalAfterInstallation(installed, cycle)
+      ? "The next renewal after the last bill, counted from the activation date."
+      : `${advance.charAt(0).toUpperCase()}${advance.slice(1)} after the activation date.`;
 
   return (
     <>

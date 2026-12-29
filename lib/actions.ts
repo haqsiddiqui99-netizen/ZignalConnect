@@ -50,11 +50,12 @@ import { pushLine } from "@/lib/line-link";
 import {
   billCycleFromImport,
   cycleAmount,
-  incompleteCycleCharge,
+  firstRenewal,
   isBillCycle,
   remindersFromImport,
   renewalAfterEdit,
   renewalAfterInstallation,
+  type BillClock,
   type BillCycle,
 } from "@/lib/bill-cycle";
 import { cleanGstin, gstAdded, gstMode, isGstin, isIndianState } from "@/lib/tax";
@@ -65,13 +66,13 @@ import { syncDeskOverflow } from "@/lib/receipts";
 import { promiseAllowed, promiseWindow, renewalAfterPayment } from "@/lib/promise-pay";
 import { nextDeskFeeDate, postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
-import { blankChargeAmount, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
-import { applyPayment, openBill, withReceived } from "@/lib/balance";
+import { billClock, blankChargeAmount, extraPlanSettlement, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
+import { applyPayment, closeBill, openBill, withReceived } from "@/lib/balance";
 import { billingSnapshot, recordBillingChanges, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
 import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { paymentSource, readPaymentWorkbook } from "@/lib/payment-book";
-import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, listCustomerExtraPlans, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listOpenDesks, listCustomerDiscounts, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
+import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, listCustomerCharges, listCustomerExtraPlans, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listOpenDesks, listCustomerDiscounts, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
 import { isValidUserId, normalizeUserId, USER_ID_RULE } from "@/lib/user-id";
 import { SUPPORT_STATUSES, supportIsFinished } from "@/lib/support";
 
@@ -541,8 +542,10 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
   if (!planLines.ok) return { error: planLines.error };
   const input = {
     ...parsed.value,
-    renewDate: renewalAfterInstallation(parsed.value.installationDate, parsed.value.billCycle),
+    billCycle: planLines.cycle as BillCycle,
+    renewDate: renewalAfterInstallation(parsed.value.installationDate, planLines.cycle),
   };
+  const lineRenewal = (cycle: string) => (cycle ? firstRenewal(input.installationDate, cycle, { renews: input.renewDate, cycle: input.billCycle }) : "");
   for (const plan of planLines.plans) {
     if (!plan.planId) continue;
     if (!one("SELECT id FROM plans WHERE id = ? AND provider_id = ?", plan.planId, session.providerId)) {
@@ -609,7 +612,7 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
     run("UPDATE customers SET line_name = ?, user_code = ? WHERE id = ?", input.lineName, input.userCode, customerId);
     for (const charge of charges.charges) {
       run(
-        "INSERT INTO customer_charges (customer_id, kind, label, frequency, bill_cycle, amount, tax_included, tax_percent) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO customer_charges (customer_id, kind, label, frequency, bill_cycle, amount, tax_included, tax_percent, activated_on, renews_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         customerId,
         charge.kind,
         charge.label,
@@ -618,6 +621,8 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
         charge.amount,
         charge.taxIncluded ? 1 : 0,
         charge.taxPercent,
+        input.installationDate,
+        lineRenewal(charge.billCycle),
       );
     }
     for (const discount of discounts.discounts) {
@@ -633,7 +638,7 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
     }
     for (const plan of planLines.plans) {
       run(
-        "INSERT INTO customer_extra_plans (customer_id, plan_id, bill_cycle, amount, tax_included, tax_percent, label) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO customer_extra_plans (customer_id, plan_id, bill_cycle, amount, tax_included, tax_percent, label, activated_on, renews_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         customerId,
         plan.planId || insertCustomPlan(session.providerId, plan.amount),
         plan.billCycle,
@@ -641,6 +646,8 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
         plan.taxIncluded ? 1 : 0,
         plan.taxPercent,
         plan.customName,
+        input.installationDate,
+        lineRenewal(plan.billCycle),
       );
     }
     postOnboardingMessage(customerId, session.providerId);
@@ -668,10 +675,11 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
   if (!current) go("/provider/subscriber", { error: "That subscriber was not found." });
   const parsed = readSubscriberInput(formData, session.providerId, session.productPlan);
   if (!parsed.ok) return { error: parsed.error };
-  const input = parsed.value;
+  // The cycle comes with the main plan's price, so it is changed with Change Plan, not here.
+  const input = { ...parsed.value, billCycle: current.bill_cycle };
 
   const renewDate =
-    input.installationDate !== current.installation_date || input.billCycle !== current.bill_cycle
+    input.installationDate !== current.installation_date
       ? renewalAfterInstallation(input.installationDate, input.billCycle)
       : current.renew_date;
   const emailTaken = emailProblem(input.email, session.providerId, current.user_id);
@@ -958,10 +966,7 @@ export async function recordPayment(formData: FormData) {
     );
     paymentId = Number(inserted.lastInsertRowid);
     if (kind === "full") {
-      run("UPDATE customers SET renew_date = ?, status = 'active', promise_on = '', promise_was_down = 0 WHERE id = ?", periodEnd, id);
-      run("UPDATE customer_charges SET billed = 1 WHERE customer_id = ? AND frequency = 'once' AND billed = 0", id);
-      run("UPDATE customer_discounts SET billed = 1 WHERE customer_id = ? AND frequency = 'once' AND billed = 0", id);
-      if (current.plan_frequency === "once") run("UPDATE customers SET plan_billed = 1 WHERE id = ?", id);
+      closeBill(current, today, periodEnd);
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -1009,10 +1014,7 @@ export async function closeCoveredBill(formData: FormData) {
       JSON.stringify(withReceived(lines, open.partPaid - last.amount)),
       last.id,
     );
-    run("UPDATE customers SET renew_date = ?, status = 'active', promise_on = '', promise_was_down = 0 WHERE id = ?", periodEnd, id);
-    run("UPDATE customer_charges SET billed = 1 WHERE customer_id = ? AND frequency = 'once' AND billed = 0", id);
-    run("UPDATE customer_discounts SET billed = 1 WHERE customer_id = ? AND frequency = 'once' AND billed = 0", id);
-    if (current.plan_frequency === "once") run("UPDATE customers SET plan_billed = 1 WHERE id = ?", id);
+    closeBill(current, paidOn, periodEnd);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -1047,10 +1049,10 @@ function billingTiming(value: string) {
   return null;
 }
 
-function readServiceDates(formData: FormData, cycle = "", current = { activated: "", cycle: "", renews: "" }) {
+function readServiceDates(formData: FormData, cycle = "", current = { activated: "", cycle: "", renews: "" }, bill?: BillClock) {
   const activated = readText(formData, "activated_on");
   if (!isDate(activated)) return { ok: false as const, error: "Enter the activation date." };
-  const renews = isBillCycle(cycle) ? renewalAfterEdit(current, activated, cycle) : "";
+  const renews = isBillCycle(cycle) ? renewalAfterEdit(current, activated, cycle, bill) : "";
   return { ok: true as const, activated, renews };
 }
 
@@ -1085,10 +1087,11 @@ export async function saveSubscriberPlan(formData: FormData) {
   }
   trackBilling(current.id, session.name, () => {
     run(
-      "UPDATE customers SET plan_id = ?, plan_label = ?, plan_amount = ?, plan_cycle = ?, plan_tax_included = ?, plan_tax_percent = ?, installation_date = ?, renew_date = ? WHERE id = ?",
+      "UPDATE customers SET plan_id = ?, plan_label = ?, plan_amount = ?, plan_cycle = ?, bill_cycle = ?, plan_tax_included = ?, plan_tax_percent = ?, installation_date = ?, renew_date = ? WHERE id = ?",
       planId,
       planLabel,
       amount,
+      cycle,
       cycle,
       tax.taxIncluded ? 1 : 0,
       tax.taxPercent,
@@ -1121,6 +1124,7 @@ export async function saveExtraPlan(formData: FormData) {
       cycle: saved.bill_cycle,
       renews: saved.renews_on || current.renew_date,
     },
+    billClock(current),
   );
   if (extraId && !saved) {
     billingGo(current.id, { error: "That internet plan was not found on this account." });
@@ -1201,9 +1205,7 @@ export async function disconnectExtraPlan(formData: FormData) {
   );
   if (!plan) billingGo(current.id, { error: "That internet plan was not found on this account." });
   const activated = isDate(plan.activated_on) ? plan.activated_on : current.installation_date;
-  const renews = isDate(plan.renews_on) ? plan.renews_on : current.renew_date;
-  const amount = plan.amount > 0 ? plan.amount : cycleAmount(plan.price, plan.bill_cycle);
-  const quote = incompleteCycleCharge(activated, renews, todayISO(), amount);
+  const quote = extraPlanSettlement(current, plan, todayISO());
   const settlement = readText(formData, "settlement");
   if (quote.incomplete && settlement !== "full" && settlement !== "none" && settlement !== "prorate") {
     billingGo(current.id, { line: back, error: "Choose how to charge the incomplete cycle." });
@@ -1214,9 +1216,7 @@ export async function disconnectExtraPlan(formData: FormData) {
       : settlement === "prorate"
         ? quote.prorate
         : 0
-    : todayISO() >= renews
-      ? quote.full
-      : 0;
+    : quote.finished;
   const name = (plan.plan_name || "Internet plan").slice(0, 28);
   const label = (quote.incomplete && settlement === "prorate" ? `${name} prorated` : `${name} full cycle`).slice(0, 40);
   const db = getDb();
@@ -1262,9 +1262,15 @@ export async function saveCustomerCharge(formData: FormData) {
   const timing = billingTiming(readText(formData, "frequency"));
   const amount = Number(formData.get("amount"));
   const tax = billingTax(formData);
-  const dates = readServiceDates(formData);
   const back = chargeId ? `charge-${chargeId}` : "add-charge";
-  if (chargeId && !one("SELECT id FROM customer_charges WHERE id = ? AND customer_id = ?", chargeId, current.id)) {
+  const saved = chargeId ? listCustomerCharges(current.id).find((charge) => charge.id === chargeId) : undefined;
+  const dates = readServiceDates(
+    formData,
+    timing?.billCycle,
+    saved && { activated: saved.activated_on || current.installation_date, cycle: saved.bill_cycle, renews: saved.renews_on },
+    billClock(current),
+  );
+  if (chargeId && !saved) {
     billingGo(current.id, { error: "That charge was not found on this account." });
   }
   if (!timing) billingGo(current.id, { line: back, error: "Choose one-time, or a bill cycle, for this charge." });
@@ -1282,7 +1288,7 @@ export async function saveCustomerCharge(formData: FormData) {
   trackBilling(current.id, session.name, () => {
     if (chargeId) {
       run(
-        "UPDATE customer_charges SET kind = ?, label = ?, frequency = ?, bill_cycle = ?, amount = ?, tax_included = ?, tax_percent = ?, activated_on = ? WHERE id = ? AND customer_id = ?",
+        "UPDATE customer_charges SET kind = ?, label = ?, frequency = ?, bill_cycle = ?, amount = ?, tax_included = ?, tax_percent = ?, activated_on = ?, renews_on = ? WHERE id = ? AND customer_id = ?",
         kind,
         label,
         timing.frequency,
@@ -1291,12 +1297,13 @@ export async function saveCustomerCharge(formData: FormData) {
         tax.taxIncluded ? 1 : 0,
         tax.taxPercent,
         dates.activated,
+        dates.renews,
         chargeId,
         current.id,
       );
     } else {
       run(
-        "INSERT INTO customer_charges (customer_id, kind, label, frequency, bill_cycle, amount, tax_included, tax_percent, activated_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO customer_charges (customer_id, kind, label, frequency, bill_cycle, amount, tax_included, tax_percent, activated_on, renews_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         current.id,
         kind,
         label,
@@ -1306,6 +1313,7 @@ export async function saveCustomerCharge(formData: FormData) {
         tax.taxIncluded ? 1 : 0,
         tax.taxPercent,
         dates.activated,
+        dates.renews,
       );
     }
   });
@@ -1749,10 +1757,7 @@ function settleSubscriberBill(
       input.lineItems,
     );
     paymentId = Number(inserted.lastInsertRowid);
-    run("UPDATE customers SET renew_date = ?, status = 'active', promise_on = '', promise_was_down = 0 WHERE id = ?", periodEnd, current.id);
-    run("UPDATE customer_charges SET billed = 1 WHERE customer_id = ? AND frequency = 'once' AND billed = 0", current.id);
-    run("UPDATE customer_discounts SET billed = 1 WHERE customer_id = ? AND frequency = 'once' AND billed = 0", current.id);
-    if (current.plan_frequency === "once") run("UPDATE customers SET plan_billed = 1 WHERE id = ?", current.id);
+    closeBill(current, today, periodEnd);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -2421,7 +2426,11 @@ export async function importCustomers(formData: FormData) {
         else if (activation === "invalid" || renewal === "invalid") fail(planRow.line, `Internet plan, row ${planRow.line}: Dates must be YYYY-MM-DD or DD/MM/YYYY.`);
         else {
           const start = activation || (accountInstalled !== "invalid" ? accountInstalled : "") || existing?.installation || today;
-          const typedRenewal = renewal || (accountRenewal !== "invalid" ? accountRenewal : "");
+          // The account's renewal date belongs to its main plan. An extra plan on another cycle has its own.
+          const first = preparedPlans[0];
+          const bill = existing ? { renews: existing.renewal, cycle: existing.planCycle } : first && { renews: first.renewal, cycle: first.cycle };
+          const shared = !bill || bill.cycle === cycle ? (accountRenewal !== "invalid" ? accountRenewal : "") : "";
+          const typedRenewal = renewal || shared;
           preparedPlans.push({
             planId: cataloguePlan.id,
             cycle,
@@ -2429,7 +2438,7 @@ export async function importCustomers(formData: FormData) {
             taxIncluded: tax.taxIncluded,
             taxPercent: tax.taxPercent,
             activation: start,
-            renewal: typedRenewal || renewalAfterInstallation(start, cycle),
+            renewal: typedRenewal || (bill ? firstRenewal(start, cycle, bill) : renewalAfterInstallation(start, cycle)),
           });
         }
       }
@@ -2585,7 +2594,7 @@ export async function importCustomers(formData: FormData) {
         installationDate,
         notes.slice(0, 500),
         allows(session.productPlan, "areas") ? area.slice(0, 80) : "",
-        billCycle,
+        main.cycle,
         reminders ? 1 : 0,
         accountCategory,
         disconnectUnpaid ? 1 : 0,
@@ -2892,10 +2901,7 @@ export async function importPayments(formData: FormData) {
         lineItems,
       );
       if (kind === "full") {
-        run("UPDATE customers SET renew_date = ?, status = 'active', promise_on = '', promise_was_down = 0 WHERE id = ?", periodEnd, customerId);
-        run("UPDATE customer_charges SET billed = 1 WHERE customer_id = ? AND frequency = 'once' AND billed = 0", customerId);
-        run("UPDATE customer_discounts SET billed = 1 WHERE customer_id = ? AND frequency = 'once' AND billed = 0", customerId);
-        if (current.plan_frequency === "once") run("UPDATE customers SET plan_billed = 1 WHERE id = ?", customerId);
+        closeBill(current, paidOn, periodEnd);
         if (current.status !== "active") turnedOn.push(customerId);
       }
       if (transactionId) seenRefs.add(refKey);

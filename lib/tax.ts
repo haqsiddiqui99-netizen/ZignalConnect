@@ -150,27 +150,34 @@ export function addGstLines(base: number, label: string) {
   return priceAndTax(base, false, 18, label).taxLines;
 }
 
+/** A line of a bill. A tax line also keeps its rate and what it was worked out on, so a closed invoice shows the same tax. */
+export type BillLine = { description: string; amount: number; gst?: { rate: number; taxable: number } };
+
 export type InvoiceTotals = {
   subtotal: number;
-  cgst: number;
-  sgst: number;
-  rate: number;
+  taxes: { rate: number; cgst: number; sgst: number }[];
   grand: number;
 };
 
-export function invoiceTotals(gross: number, included: boolean, percent: number): InvoiceTotals {
-  const rate = percent > 0 ? percent : 18;
-  if (gross <= 0) return { subtotal: 0, cgst: 0, sgst: 0, rate, grand: 0 };
-  const taxed = priceAndTax(gross, included, rate, "invoice");
-  const cgst = taxed.taxLines.find((line) => /^cgst /i.test(line.description))?.amount ?? 0;
-  const sgst = taxed.taxLines.find((line) => /^sgst /i.test(line.description))?.amount ?? 0;
-  return {
-    subtotal: taxed.price,
-    cgst,
-    sgst,
-    rate,
-    grand: included ? paise(gross) : paise(taxed.price + cgst + sgst),
+/** Splits a bill into its price and its tax, by rate. `added` is tax on top of a price. `inclusive` already has its tax inside. */
+export function invoiceTotals(added: { rate: number; taxable: number; tax: number }[], inclusive: number, rate = 18): InvoiceTotals {
+  const byRate = new Map<number, { rate: number; cgst: number; sgst: number }>();
+  let subtotal = 0;
+  let grand = 0;
+  const put = (at: number, taxable: number, tax: number) => {
+    const row = byRate.get(at) ?? { rate: at, cgst: 0, sgst: 0 };
+    row.cgst = paise(row.cgst + tax / 2);
+    row.sgst = row.cgst;
+    byRate.set(at, row);
+    subtotal += taxable;
+    grand += taxable + tax;
   };
+  for (const item of added) put(item.rate, item.taxable, item.tax);
+  if (inclusive > 0) {
+    const split = gstIncluded(inclusive, rate);
+    put(rate > 0 ? rate : 18, split.taxable, split.tax);
+  }
+  return { subtotal: paise(subtotal), taxes: [...byRate.values()].sort((a, b) => b.rate - a.rate), grand: paise(grand) };
 }
 
 /** The line on a closing payment that takes off the part payments made before it. */
@@ -179,11 +186,11 @@ export const RECEIVED_EARLIER = "Part payments received earlier";
 const TAX_ROW = /^(tax |cgst |sgst |igst )/i;
 
 export function closedInvoiceView(raw: string | undefined, paid: number) {
-  let stored: { description: string; amount: number }[] = [];
+  let stored: BillLine[] = [];
   try {
-    const parsed = JSON.parse(raw || "[]") as { description?: string; amount?: number }[];
+    const parsed = JSON.parse(raw || "[]") as Partial<BillLine>[];
     if (Array.isArray(parsed)) {
-      stored = parsed.filter((line) => line.description && Number.isInteger(line.amount)) as { description: string; amount: number }[];
+      stored = parsed.filter((line) => line.description && Number.isInteger(line.amount)) as BillLine[];
     }
   } catch {
     stored = [];
@@ -193,14 +200,25 @@ export function closedInvoiceView(raw: string | undefined, paid: number) {
   stored = stored.filter((line) => line.description !== RECEIVED_EARLIER);
   const amount = paid + received;
   const source = stored.length > 0 ? stored : [{ description: "Payment", amount }];
+
+  const added = source.flatMap((line) => (line.gst ? [{ ...line.gst, tax: line.amount }] : []));
+  if (added.length > 0) {
+    const taxed = added.reduce((sum, item) => sum + item.taxable + item.tax, 0);
+    // A promo comes off the total, tax and all, so it can leave less than the taxed lines came to.
+    const share = Math.min(1, amount / taxed);
+    const scaled = added.map((item) => ({ rate: item.rate, taxable: item.taxable * share, tax: item.tax * share }));
+    return { lines: source, received, tax: invoiceTotals(scaled, paise(Math.max(0, amount - taxed))) };
+  }
+
+  // Payments from before tax lines were kept: a payment above its lines means 18% was added.
   const lines = source.filter((line) => !TAX_ROW.test(line.description));
   const goods = lines.length > 0 ? lines : [{ description: "Payment", amount }];
   const goodsSum = goods.reduce((sum, line) => sum + line.amount, 0);
   if (amount > goodsSum) {
-    const added = gstOnRate(goodsSum, 18);
-    return { lines: goods, received, tax: { subtotal: added.taxable, cgst: added.cgst, sgst: added.sgst, rate: 18, grand: added.total } };
+    const onTop = gstOnRate(goodsSum, 18);
+    return { lines: goods, received, tax: invoiceTotals([{ rate: 18, taxable: onTop.taxable, tax: onTop.tax }], 0) };
   }
-  return { lines: goods, received, tax: invoiceTotals(amount, true, 18) };
+  return { lines: goods, received, tax: invoiceTotals([], amount) };
 }
 
 export function gstIncluded(total: number, rate = 18) {

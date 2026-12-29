@@ -3,14 +3,15 @@ import fs from "fs";
 import path from "path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { DEMO_ADMIN, DEMO_OPERATOR } from "@/lib/demo";
-import { addDays, addMonths, nowStamp, todayISO } from "@/lib/format";
+import { firstRenewal, renewalAfterBill, renewalBefore } from "@/lib/bill-cycle";
+import { addDays, addMonths, isDate, nowStamp, todayISO } from "@/lib/format";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { codeNumber, nextFreeCode, type CodeCategory } from "@/lib/code-gen";
 import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 13;
+const SCHEMA = 14;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -63,6 +64,7 @@ export function getDb() {
     globalForDb.lumenDb.exec("ALTER TABLE customers ADD COLUMN password_via TEXT NOT NULL DEFAULT 'email'");
   }
   ensureCustomerTaxColumns(globalForDb.lumenDb);
+  ensureLineRenewals(globalForDb.lumenDb);
   ensurePlatformAdmin(globalForDb.lumenDb);
   retirePublishedDemoLogins(globalForDb.lumenDb);
   const operatorColumns = columnNames(globalForDb.lumenDb, "platform_admins");
@@ -1121,6 +1123,39 @@ function ensureCatalogueCodes(db: DatabaseSync) {
       }
     }
     db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_${table}_code ON ${table}(provider_id, code) WHERE code <> ''`);
+  }
+}
+
+/**
+ * Extra plans and recurring charges used to be on every bill, and their renewal dates never moved.
+ * Runs once, when charges get a renewal date: everything up to the last bill was already charged, so each line starts at its next renewal.
+ */
+function ensureLineRenewals(db: DatabaseSync) {
+  if (columnNames(db, "customer_charges").has("renews_on")) return;
+  type Row = { id: number; bill_cycle: string; activated_on: string; renews_on: string; renew_date: string; installation_date: string; account_cycle: string };
+  const next = (row: Row) => {
+    const bill = { renews: row.renew_date, cycle: row.account_cycle };
+    if (!isDate(row.renews_on)) return firstRenewal(isDate(row.activated_on) ? row.activated_on : row.installation_date, row.bill_cycle, bill);
+    // The account's cycle is what payments moved the renewal date by, so one cycle back is the last bill.
+    return renewalAfterBill(row.renews_on, row.bill_cycle, renewalBefore(bill));
+  };
+  db.exec("BEGIN");
+  try {
+    db.exec("ALTER TABLE customer_charges ADD COLUMN renews_on TEXT NOT NULL DEFAULT ''");
+    for (const [table, only] of [["customer_extra_plans", ""], ["customer_charges", "WHERE l.frequency = 'recurring' AND l.bill_cycle <> ''"]]) {
+      const rows = db
+        .prepare(
+          `SELECT l.id, l.bill_cycle, l.activated_on, l.renews_on, c.renew_date, c.installation_date, c.bill_cycle AS account_cycle
+           FROM ${table} l JOIN customers c ON c.id = l.customer_id ${only}`,
+        )
+        .all() as unknown as Row[];
+      const save = db.prepare(`UPDATE ${table} SET renews_on = ? WHERE id = ?`);
+      for (const row of rows) save.run(next(row), row.id);
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
   }
 }
 

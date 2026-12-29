@@ -42,6 +42,7 @@ export type Subscriber = {
   renew_date: string;
   installation_date: string;
   notes: string;
+  /** How often the main plan is billed. The renewal date moves by this. */
   bill_cycle: BillCycle;
   plan_amount: number;
   plan_cycle: string;
@@ -217,7 +218,7 @@ export const subscriberSelect = `
     c.id, c.user_id, u.name, u.email, c.mobile, c.address, c.city, c.pincode, c.state, c.country, c.area, c.status,
     c.plan_id, c.plan_label, CASE WHEN c.plan_label <> '' THEN c.plan_label ELSE p.name END AS plan_name, p.speed_mbps, p.price, p.data_cap,
     p.description AS plan_description, c.renew_date, c.installation_date, c.notes,
-    c.bill_cycle, c.plan_amount, c.plan_cycle, c.reminders, c.plan_frequency, c.plan_tax_included, c.plan_tax_percent,
+    CASE WHEN c.plan_cycle <> '' THEN c.plan_cycle ELSE c.bill_cycle END AS bill_cycle, c.plan_amount, c.plan_cycle, c.reminders, c.plan_frequency, c.plan_tax_included, c.plan_tax_percent,
     c.plan_billed, c.invoice_tax_included, c.invoice_tax_percent, c.password_via, c.line_name,
     c.account_category, c.disconnect_unpaid, c.promise_on, c.promise_was_down, c.offers_opt_out, c.user_code
   FROM customers c
@@ -237,11 +238,13 @@ export type CustomerCharge = {
   tax_included: number;
   tax_percent: number;
   activated_on: string;
+  /** The next renewal of a charge with its own cycle. Empty for a one-time charge, or one on every bill. */
+  renews_on: string;
 };
 
 export function listCustomerCharges(customerId: number) {
   return many<CustomerCharge>(
-    "SELECT id, customer_id, kind, label, frequency, bill_cycle, amount, billed, tax_included, tax_percent, activated_on FROM customer_charges WHERE customer_id = ? ORDER BY id",
+    "SELECT id, customer_id, kind, label, frequency, bill_cycle, amount, billed, tax_included, tax_percent, activated_on, renews_on FROM customer_charges WHERE customer_id = ? ORDER BY id",
     customerId,
   );
 }

@@ -1,6 +1,6 @@
-import { billCycleLabel, cycleAmount, isBillCycle } from "@/lib/bill-cycle";
+import { billCycleLabel, cycleAmount, incompleteCycleCharge, isBillCycle, periodStart, periodsOnBill, type BillClock } from "@/lib/bill-cycle";
 import { formatDate, formatInr, isDate } from "@/lib/format";
-import { invoiceTotals } from "@/lib/tax";
+import { invoiceTotals, type BillLine, type InvoiceTotals } from "@/lib/tax";
 
 export const CHARGE_KINDS = [
   { value: "router", label: "Router charge" },
@@ -165,6 +165,7 @@ type BillCharge = {
   label: string;
   kind?: string;
   frequency: string;
+  bill_cycle?: string;
   billed: number;
   amount: number;
   taxIncluded?: boolean;
@@ -172,9 +173,11 @@ type BillCharge = {
   tax_included?: number;
   tax_percent?: number;
   activated_on?: string;
+  renews_on?: string;
 };
 
 export type BillDiscount = {
+  id?: number;
   name: string;
   appliesTo?: string;
   applies_to?: string;
@@ -204,6 +207,8 @@ function discountTarget(discount: BillDiscount) {
 
 function liveDiscounts(discounts: BillDiscount[]) {
   return discounts.filter((discount) => discount.frequency !== "once" || !discount.billed).map((discount) => ({
+    id: discount.id,
+    used: false,
     name: discount.name,
     appliesTo: discountTarget(discount),
     mode: discount.mode === "percent" ? ("percent" as const) : ("amount" as const),
@@ -214,9 +219,9 @@ function liveDiscounts(discounts: BillDiscount[]) {
 
 function takeDiscount(discount: ReturnType<typeof liveDiscounts>[number], base: number) {
   if (base <= 0 || discount.value <= 0) return 0;
-  if (discount.mode === "percent") return Math.min(base, Math.round((base * discount.value) / 100));
-  const off = Math.min(base, discount.remaining);
-  discount.remaining -= off;
+  const off = discount.mode === "percent" ? Math.min(base, Math.round((base * discount.value) / 100)) : Math.min(base, discount.remaining);
+  if (discount.mode !== "percent") discount.remaining -= off;
+  if (off > 0) discount.used = true;
   return off;
 }
 
@@ -249,17 +254,7 @@ export type ExtraPlanBill = {
   renewsOn?: string;
 };
 
-function pushPlanLine(
-  lines: { description: string; amount: number }[],
-  discounts: ReturnType<typeof liveDiscounts>,
-  plan: { planId?: number; planLine: string; planAmount: number; planTaxIncluded: boolean; planTaxPercent: number; activatedOn?: string; renewsOn?: string },
-  taxLabel: string,
-) {
-  if (plan.planAmount <= 0) return;
-  lines.push({ description: withSpan(plan.planLine, plan.activatedOn, plan.renewsOn), amount: plan.planAmount });
-  const targets = plan.planId ? ["plan", `plan:${plan.planId}`] : ["plan"];
-  applyTargetDiscounts(lines, discounts, targets, plan.planAmount, taxLabel);
-}
+type TaxedLine = { name: string; net: number; rate: number };
 
 export function subscriberBill(input: {
   planLine: string;
@@ -276,17 +271,27 @@ export function subscriberBill(input: {
   invoiceTaxPercent: number;
   paid?: number;
 }) {
-  const lines: { description: string; amount: number }[] = [];
+  const lines: BillLine[] = [];
   const discounts = liveDiscounts(input.discounts ?? []);
-  pushPlanLine(lines, discounts, input, input.planLine);
-  for (const extra of input.extraPlans ?? []) {
-    pushPlanLine(lines, discounts, extra, extra.planLine);
+  const invoiceRate = input.invoiceTaxIncluded ? 0 : input.invoiceTaxPercent || 18;
+  const taxed: TaxedLine[] = [];
+  /** A line's own added tax is used in place of the invoice's, never on top of it. */
+  const push = (name: string, description: string, amount: number, targets: string[], taxIncluded: boolean, taxPercent: number) => {
+    if (amount <= 0) return;
+    lines.push({ description, amount });
+    const net = applyTargetDiscounts(lines, discounts, targets, amount, name);
+    taxed.push({ name, net, rate: !taxIncluded && taxPercent > 0 ? taxPercent : invoiceRate });
+  };
+  for (const plan of [input, ...(input.extraPlans ?? [])]) {
+    const targets = plan.planId ? ["plan", `plan:${plan.planId}`] : ["plan"];
+    push(plan.planLine, withSpan(plan.planLine, plan.activatedOn, plan.renewsOn), plan.planAmount, targets, plan.planTaxIncluded, plan.planTaxPercent);
   }
   for (const charge of openCharges(input.charges)) {
-    lines.push({ description: withSpan(charge.label, charge.activated_on), amount: charge.amount });
-    applyTargetDiscounts(lines, discounts, charge.kind ?? "", charge.amount, charge.label);
+    const included = charge.taxIncluded ?? charge.tax_included !== 0;
+    push(charge.label, withSpan(charge.label, charge.activated_on), charge.amount, [charge.kind ?? ""], included, charge.taxPercent ?? charge.tax_percent ?? 0);
   }
-  let subtotal = lines.reduce((sum, line) => sum + line.amount, 0);
+  const before = lines.reduce((sum, line) => sum + line.amount, 0);
+  let subtotal = before;
   for (const discount of discounts) {
     if (discount.appliesTo !== "invoice") continue;
     const off = takeDiscount(discount, Math.max(0, subtotal));
@@ -294,10 +299,30 @@ export function subscriberBill(input: {
     subtotal -= off;
     lines.push({ description: `${discount.name} on invoice`, amount: -off });
   }
-  const tax = invoiceTotals(Math.max(0, subtotal), input.invoiceTaxIncluded, input.invoiceTaxPercent);
-  const due = tax.grand;
+  // Tax is on what is left after every discount. One on the whole invoice comes off each line in proportion.
+  const share = before > 0 ? subtotal / before : 0;
+  const added: { rate: number; taxable: number; tax: number }[] = [];
+  const live = taxed.filter((line) => line.net > 0);
+  const rates = [...new Set(live.map((line) => line.rate))];
+  for (const rate of rates) {
+    if (rate <= 0) continue;
+    const group = live.filter((line) => line.rate === rate);
+    // The last rate takes what is left when every line is taxed, so rounding never loses a rupee.
+    const last = !rates.includes(0) && rate === rates.at(-1);
+    const taxable = last ? subtotal - added.reduce((sum, item) => sum + item.taxable, 0) : Math.round(group.reduce((sum, line) => sum + line.net, 0) * share);
+    // Whole rupees, as every payment is.
+    const amount = Math.round((taxable * rate) / 100);
+    if (amount <= 0) continue;
+    added.push({ rate, taxable, tax: amount });
+    lines.push({ description: `GST ${rate}% on ${group.map((line) => line.name).join(", ")}`, amount, gst: { rate, taxable } });
+  }
+  const due = subtotal + added.reduce((sum, item) => sum + item.tax, 0);
+  const inclusive = subtotal - added.reduce((sum, item) => sum + item.taxable, 0);
+  const tax = invoiceTotals(added, inclusive);
   if (input.paid && input.paid > due) lines.push({ description: "Additional amount", amount: input.paid - due });
-  return { lines, due, tax };
+  // A one-time discount for a line that is not on this bill waits for the bill that has it.
+  const usedDiscounts = discounts.flatMap((discount) => (discount.used && discount.id ? [discount.id] : []));
+  return { lines, due, tax, usedDiscounts };
 }
 
 export function readDiscounts(formData: FormData): { ok: true; discounts: DiscountInput[] } | { ok: false; error: string } {
@@ -382,15 +407,6 @@ export function discountsFromImport(
   return { ok: true, discounts: [{ name, appliesTo, mode, frequency: "recurring", value }] };
 }
 
-export function discountSummary(discount: BillDiscount) {
-  const target = discountTarget(discount);
-  const known = DISCOUNT_TARGETS.find((item) => item.value === target);
-  const label = known?.label.toLowerCase() ?? (target.startsWith("plan:") ? "plan" : "the invoice");
-  const value = discount.mode === "percent" ? `${discount.value}%` : formatInr(discount.value);
-  const timing = discount.frequency === "once" ? ", once" : "";
-  return `${discount.name} ${value} off ${label}${timing}`;
-}
-
 export type BillPerson = {
   price: number;
   bill_cycle: string;
@@ -420,17 +436,45 @@ export type StoredExtraPlan = {
   renews_on?: string;
 };
 
+/** What the main plan is billed for one of its periods. */
+export function mainPlanAmount(person: Pick<BillPerson, "price" | "plan_amount" | "plan_cycle" | "bill_cycle">) {
+  return person.plan_amount && person.plan_amount > 0 ? person.plan_amount : cycleAmount(person.price, person.plan_cycle || person.bill_cycle);
+}
+
+export function extraPlanAmount(plan: Pick<StoredExtraPlan, "price" | "amount" | "bill_cycle">) {
+  return plan.amount && plan.amount > 0 ? plan.amount : cycleAmount(plan.price, plan.bill_cycle);
+}
+
+export function billClock(person: { renew_date?: string; plan_cycle?: string; bill_cycle: string }): BillClock {
+  return { renews: person.renew_date ?? "", cycle: person.plan_cycle || person.bill_cycle };
+}
+
+/** Periods of an extra plan or a recurring charge on this bill. A one-time charge, or one set to every bill, always counts once. */
+export function linePeriods(person: BillPerson, line: { frequency?: string; bill_cycle?: string; renews_on?: string }) {
+  if (line.frequency === "once" || !line.bill_cycle) return 1;
+  return periodsOnBill(line.renews_on || person.renew_date || "", line.bill_cycle, billClock(person));
+}
+
+/** What is owed when an extra plan is disconnected: `finished` for periods that have ended unpaid, or a choice for the one still running. */
+export function extraPlanSettlement(person: BillPerson, plan: StoredExtraPlan, today: string) {
+  const activated = plan.activated_on || person.installation_date || today;
+  const renews = plan.renews_on || person.renew_date || today;
+  const start = periodStart(activated, renews, plan.bill_cycle);
+  const amount = extraPlanAmount(plan);
+  const periods = periodsOnBill(renews, plan.bill_cycle, { ...billClock(person), renews: today });
+  return { ...incompleteCycleCharge(start, renews, today, amount), start, renews, notStarted: today < activated, periods, finished: amount * periods };
+}
+
+function periodName(name: string, cycle: string, periods: number) {
+  return periods > 1 ? `${name} (${periods} × ${billCycleLabel(cycle).toLowerCase()})` : name;
+}
+
 export function invoiceFor(
   person: BillPerson,
   charges: Parameters<typeof subscriberBill>[0]["charges"],
   extra?: { planLine?: string; paid?: number; discounts?: BillDiscount[]; extraPlans?: StoredExtraPlan[] },
 ) {
-  const planCycle = person.plan_cycle || person.bill_cycle;
-  const planAmount = person.plan_frequency === "once" && person.plan_billed
-    ? 0
-    : person.plan_amount && person.plan_amount > 0
-      ? person.plan_amount
-      : cycleAmount(person.price, planCycle);
+  const planAmount = person.plan_frequency === "once" && person.plan_billed ? 0 : mainPlanAmount(person);
   return subscriberBill({
     planLine: extra?.planLine ?? person.plan_name,
     planAmount,
@@ -439,19 +483,29 @@ export function invoiceFor(
     planId: person.plan_id,
     activatedOn: person.installation_date,
     renewsOn: person.renew_date,
-    extraPlans: (extra?.extraPlans ?? []).map((plan) => ({
-      planId: plan.plan_id,
-      planLine: plan.plan_name,
-      planAmount: plan.amount && plan.amount > 0 ? plan.amount : cycleAmount(plan.price, plan.bill_cycle),
-      planTaxIncluded: plan.tax_included !== 0,
-      planTaxPercent: plan.tax_percent,
-      activatedOn: plan.activated_on || person.installation_date,
-      renewsOn: plan.renews_on || person.renew_date,
-    })),
-    charges: charges.map((charge) => ({
-      ...charge,
-      activated_on: charge.activated_on || person.installation_date,
-    })),
+    extraPlans: (extra?.extraPlans ?? []).flatMap((plan) => {
+      const periods = linePeriods(person, plan);
+      if (periods === 0) return [];
+      return {
+        planId: plan.plan_id,
+        planLine: periodName(plan.plan_name, plan.bill_cycle, periods),
+        planAmount: extraPlanAmount(plan) * periods,
+        planTaxIncluded: plan.tax_included !== 0,
+        planTaxPercent: plan.tax_percent,
+        activatedOn: plan.activated_on || person.installation_date,
+        renewsOn: plan.renews_on || person.renew_date,
+      };
+    }),
+    charges: charges.flatMap((charge) => {
+      const periods = linePeriods(person, charge);
+      if (periods === 0) return [];
+      return {
+        ...charge,
+        label: periodName(charge.label, charge.bill_cycle ?? "", periods),
+        amount: charge.amount * periods,
+        activated_on: charge.activated_on || person.installation_date,
+      };
+    }),
     discounts: extra?.discounts,
     invoiceTaxIncluded: person.invoice_tax_included !== 0,
     invoiceTaxPercent: person.invoice_tax_percent,
@@ -544,36 +598,10 @@ export function readBillSettings(formData: FormData):
   };
 }
 
-function gstPair(percent: number) {
-  const rate = percent > 0 ? percent : 18;
-  return `CGST ${rate / 2}% and SGST ${rate / 2}%`;
-}
-
-export function billTaxNote(person: Pick<BillPerson, "plan_tax_included" | "plan_tax_percent" | "invoice_tax_included" | "invoice_tax_percent">) {
-  const bits: string[] = [];
-  if (person.invoice_tax_included === 0) bits.push(`Tax is added on the invoice total as ${gstPair(person.invoice_tax_percent)}.`);
-  else bits.push(`Tax is inside the invoice total as ${gstPair(person.invoice_tax_percent)}.`);
-  if (bits.length === 0) return "";
-  return ` ${bits.join(" ")}`;
-}
-
-export function chargeSummary(charge: {
-  label: string;
-  frequency: string;
-  billCycle?: string;
-  bill_cycle?: string;
-  amount: number;
-  taxIncluded?: boolean;
-  taxPercent?: number;
-  tax_included?: number;
-  tax_percent?: number;
-}) {
-  const included = typeof charge.taxIncluded === "boolean" ? charge.taxIncluded : charge.tax_included !== 0;
-  const percent = charge.taxPercent ?? charge.tax_percent ?? 0;
-  const tax = included || percent <= 0 ? "tax included" : `${percent}% tax added`;
-  const cycle = charge.billCycle || charge.bill_cycle || "";
-  const timing = charge.frequency === "once" || !cycle ? frequencyLabel(charge.frequency).toLowerCase() : billCycleLabel(cycle).toLowerCase();
-  return `${charge.label} ${formatInr(chargePayable(charge))} (${timing}, ${tax})`;
+export function billTaxNote(tax: InvoiceTotals) {
+  if (tax.taxes.length === 0) return "";
+  const rates = tax.taxes.map((item) => `CGST ${item.rate / 2}% and SGST ${item.rate / 2}%`).join(", plus ");
+  return ` The amount due has its tax in it: ${rates}.`;
 }
 
 export type ImportChargeFields = {

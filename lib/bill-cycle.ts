@@ -78,15 +78,77 @@ export function incompleteCycleCharge(activated: string, renews: string, today: 
   return { incomplete, cycleDays: Math.max(0, cycleDays), usedDays, full, prorate };
 }
 
+/** The date `count` periods after `start`. Counting from one start keeps month ends from drifting. A negative count goes back. */
+function cyclesFrom(start: string, cycle: string, count: number) {
+  const item = billCycleOf(cycle);
+  return item.days > 0 ? addDays(start, item.days * count) : addMonths(start, item.months * count);
+}
+
+/** The bill a line is charged on: its due date, and how often the main plan is billed. */
+export type BillClock = { renews: string; cycle: string };
+
+/** The bill before this one. */
+export function renewalBefore(bill: BillClock) {
+  return cyclesFrom(bill.renews, bill.cycle, -1);
+}
+
+/**
+ * The first renewal of a line that is still to be billed. Renewals up to the last bill are behind us,
+ * so a line with an old activation date is never charged for the years before it was added.
+ */
+export function firstRenewal(activated: string, cycle: string, bill: BillClock) {
+  let count = 1;
+  if (isDate(bill.renews)) {
+    const last = renewalBefore(bill);
+    while (cyclesFrom(activated, cycle, count) <= last && count < 5000) count += 1;
+  }
+  return cyclesFrom(activated, cycle, count);
+}
+
+/** How many periods of a line fall on this bill: none before its renewal date, and three for a monthly line on a quarterly bill. */
+export function periodsOnBill(renews: string, cycle: string, bill: BillClock) {
+  if (!isDate(renews) || !isDate(bill.renews)) return 1;
+  const last = renewalBefore(bill);
+  let periods = 0;
+  for (let count = 0; count < 5000; count += 1) {
+    const date = cyclesFrom(renews, cycle, count);
+    if (date > bill.renews) break;
+    if (date > last) periods += 1;
+  }
+  return renews <= bill.renews ? Math.max(1, periods) : 0;
+}
+
+/** Where a line's renewal goes once this bill is paid. A late payment restarts it from the payment day, as it does for the main plan. */
+export function renewalAfterBill(renews: string, cycle: string, billDate: string, lateOn = "") {
+  if (!isDate(renews) || renews > billDate) return renews;
+  if (lateOn) return cyclesFrom(lateOn, cycle, 1);
+  let count = 1;
+  while (cyclesFrom(renews, cycle, count) <= billDate && count < 5000) count += 1;
+  return cyclesFrom(renews, cycle, count);
+}
+
+/** The first day of the period that ends on the renewal date. */
+export function periodStart(activated: string, renews: string, cycle: string) {
+  const start = cyclesFrom(renews, cycle, -1);
+  return start > activated ? start : activated;
+}
+
 export function renewalAfterInstallation(installation: string, cycle: string) {
   const item = billCycleOf(cycle);
   if (item.days > 0) return addDays(installation, item.days);
   return addMonths(installation, item.months || 1);
 }
 
-/** Editing a plan keeps its renewal date, which payments have moved on, unless the activation date or the cycle changes. */
-export function renewalAfterEdit(current: { activated: string; cycle: string; renews: string }, activated: string, cycle: string) {
-  if (isDate(current.renews) && current.activated === activated && current.cycle === cycle) return current.renews;
+/**
+ * Editing a plan keeps its renewal date, which payments have moved on, unless the activation date or the cycle changes.
+ * `bill` is given for an extra plan or a charge, which is billed along with the main plan.
+ */
+export function renewalAfterEdit(current: { activated: string; cycle: string; renews: string }, activated: string, cycle: string, bill?: BillClock) {
+  const same = isDate(current.renews) && current.activated === activated;
+  if (same && current.cycle === cycle) return current.renews;
+  if (bill) return firstRenewal(activated, cycle, bill);
+  // A new cycle on the main plan starts after the time already billed on the old one.
+  if (same) return firstRenewal(activated, cycle, { renews: current.renews, cycle: current.cycle });
   return renewalAfterInstallation(activated, cycle);
 }
 

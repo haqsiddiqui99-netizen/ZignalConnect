@@ -14,8 +14,8 @@ import {
   saveSubscriberPlan,
   updatePaymentDetails,
 } from "@/lib/actions";
-import { BILL_CYCLES, billCycleLabel, cycleAmount, incompleteCycleCharge } from "@/lib/bill-cycle";
-import { invoiceFor } from "@/lib/charges";
+import { BILL_CYCLES, billCycleLabel } from "@/lib/bill-cycle";
+import { billClock, extraPlanAmount, extraPlanSettlement, invoiceFor, linePeriods, mainPlanAmount } from "@/lib/charges";
 import { formatDate, formatInr, formatStamp, isDate, todayISO } from "@/lib/format";
 import { closedInvoiceView, type InvoiceTotals } from "@/lib/tax";
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
@@ -51,21 +51,24 @@ function ClosedInvoiceBreakdown({ payment }: { payment: Payment }) {
 
 /** With part payments, the grand total is followed by what was received earlier and what is left, or was paid to close it. */
 function InvoiceTotalsBlock({ tax, received = 0, paid }: { tax: InvoiceTotals; received?: number; paid?: number }) {
-  const half = String(tax.rate / 2);
   return (
     <div className="invoice-totals">
       <div>
         <span>Sub total</span>
         <span>{formatInr(tax.subtotal, 2)}</span>
       </div>
-      <div>
-        <span>CGST {half}%</span>
-        <span>{formatInr(tax.cgst, 2)}</span>
-      </div>
-      <div>
-        <span>SGST {half}%</span>
-        <span>{formatInr(tax.sgst, 2)}</span>
-      </div>
+      {tax.taxes.map((item) => (
+        <Fragment key={item.rate}>
+          <div>
+            <span>CGST {item.rate / 2}%</span>
+            <span>{formatInr(item.cgst, 2)}</span>
+          </div>
+          <div>
+            <span>SGST {item.rate / 2}%</span>
+            <span>{formatInr(item.sgst, 2)}</span>
+          </div>
+        </Fragment>
+      ))}
       <div>
         <span>Grand total</span>
         <span>{formatInr(tax.grand, 2)}</span>
@@ -122,7 +125,7 @@ function chargeTiming(charge: CustomerCharge) {
 }
 
 function chargeStatus(charge: CustomerCharge) {
-  if (charge.frequency !== "once") return "Every bill";
+  if (charge.frequency !== "once") return charge.bill_cycle && isDate(charge.renews_on) ? `Renews ${formatDate(charge.renews_on)}` : "Every bill";
   return charge.billed ? "Billed" : "Unbilled";
 }
 
@@ -206,11 +209,7 @@ function PlanPicker({ plans, planId, customName }: { plans: PlanOption[]; planId
 }
 
 function DisconnectPlan({ person, plan, cancelHref }: { person: Subscriber; plan: CustomerExtraPlan; cancelHref: string }) {
-  const activated = isDate(plan.activated_on) ? plan.activated_on : person.installation_date;
-  const renews = isDate(plan.renews_on) ? plan.renews_on : person.renew_date;
-  const amount = plan.amount > 0 ? plan.amount : cycleAmount(plan.price, plan.bill_cycle);
-  const quote = incompleteCycleCharge(activated, renews, todayISO(), amount);
-  const started = todayISO() >= activated;
+  const quote = extraPlanSettlement(person, plan, todayISO());
   const taxNote = plan.tax_included === 0 && plan.tax_percent > 0 ? ` Tax of ${plan.tax_percent}% is added on the invoice.` : "";
 
   return (
@@ -221,7 +220,7 @@ function DisconnectPlan({ person, plan, cancelHref }: { person: Subscriber; plan
       {quote.incomplete ? (
         <>
           <p className="fine">
-            This cycle runs {formatDate(activated)} to {formatDate(renews)}. {quote.usedDays} of {quote.cycleDays} days have passed.
+            This cycle runs {formatDate(quote.start)} to {formatDate(quote.renews)}. {quote.usedDays} of {quote.cycleDays} days have passed.
             {taxNote}
           </p>
           <div className="settle-list">
@@ -245,11 +244,13 @@ function DisconnectPlan({ person, plan, cancelHref }: { person: Subscriber; plan
       ) : (
         <>
           <p className="fine">
-            {started
-              ? `This cycle ended on ${formatDate(renews)}. The full ${formatInr(quote.full)} stays on the open invoice, and the plan will not renew.`
-              : "This plan has not started. Disconnecting removes it, and nothing is added to the invoice."}
+            {quote.notStarted
+              ? "This plan has not started. Disconnecting removes it, and nothing is added to the invoice."
+              : quote.finished > 0
+                ? `This cycle ended on ${formatDate(quote.renews)}. ${quote.periods > 1 ? `${quote.periods} cycles, ${formatInr(quote.finished)},` : `The full ${formatInr(quote.finished)}`} stays on the open invoice, and the plan will not renew.`
+                : `This plan is paid up to ${formatDate(quote.start)}. Disconnecting removes it, and nothing is added to the invoice.`}
           </p>
-          <input type="hidden" name="settlement" value={started ? "full" : "none"} />
+          <input type="hidden" name="settlement" value={quote.finished > 0 ? "full" : "none"} />
         </>
       )}
       <div className="demo-row">
@@ -305,7 +306,12 @@ export function SubscriberBilling({
   const billedCharges = charges.filter((charge) => charge.frequency === "once" && charge.billed);
   const closedInvoices = payments.filter((payment) => payment.kind !== "partial");
   const planCycle = person.plan_cycle || person.bill_cycle;
-  const planAmount = person.plan_amount > 0 ? person.plan_amount : person.price;
+  const planAmount = mainPlanAmount(person);
+  // Lines on their own cycle that this bill leaves out, so nobody wonders where they went.
+  const later = [
+    ...extraPlans.map((plan) => ({ ...plan, name: plan.plan_name })),
+    ...charges.map((charge) => ({ ...charge, name: charge.label })),
+  ].filter((item) => linePeriods(person, item) === 0);
   const today = todayISO();
   const promised = isDate(person.promise_on) && person.promise_on >= today;
   const canPromise = promiseAllowed(person, balance);
@@ -360,6 +366,11 @@ export function SubscriberBilling({
             <InvoiceTotalsBlock tax={bill.tax} received={partPaid} />
           </div>
         )}
+        {later.length > 0 ? (
+          <p className="fine">
+            Not on this bill yet: {later.map((item) => `${item.name} (${billCycleLabel(item.bill_cycle).toLowerCase()}, renews ${formatDate(item.renews_on)})`).join(", ")}.
+          </p>
+        ) : null}
         {covered ? (
           <form action={closeCoveredBill} className="stack" style={{ marginTop: 16 }}>
             <input type="hidden" name="customer_id" value={person.id} />
@@ -539,7 +550,7 @@ export function SubscriberBilling({
                 <tr key={plan.id}>
                   <td>{plan.plan_name}</td>
                   <td>{billCycleLabel(plan.bill_cycle)}</td>
-                  <td className="num">{formatInr(plan.amount > 0 ? plan.amount : plan.price)}</td>
+                  <td className="num">{formatInr(extraPlanAmount(plan))}</td>
                   <td>{taxText(plan.tax_included, plan.tax_percent)}</td>
                   <td>{showDate(plan.activated_on || person.installation_date)}</td>
                   <td>{showDate(plan.renews_on || person.renew_date)}</td>
@@ -573,10 +584,11 @@ export function SubscriberBilling({
                 frequency={plan.bill_cycle}
                 activated={plan.activated_on || person.installation_date}
                 renewal={plan.renews_on || person.renew_date}
+                bill={billClock(person)}
                 amount={
                   <label className="field">
                     <span>Amount (₹)</span>
-                    <input name="amount" type="number" min={1} step={1} required defaultValue={plan.amount > 0 ? plan.amount : plan.price} />
+                    <input name="amount" type="number" min={1} step={1} required defaultValue={extraPlanAmount(plan)} />
                   </label>
                 }
               >
@@ -598,6 +610,7 @@ export function SubscriberBilling({
             <PlanTerm
               frequency="monthly"
               activated={person.installation_date}
+              bill={billClock(person)}
               amount={
                 <label className="field">
                   <span>Amount (₹)</span>

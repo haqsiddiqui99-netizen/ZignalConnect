@@ -1,7 +1,9 @@
+import { renewalAfterBill } from "@/lib/bill-cycle";
 import { invoiceFor, type BillPerson } from "@/lib/charges";
-import { one } from "@/lib/db";
+import { one, run } from "@/lib/db";
+import { isDate } from "@/lib/format";
 import { listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans } from "@/lib/queries";
-import { RECEIVED_EARLIER } from "@/lib/tax";
+import { RECEIVED_EARLIER, type BillLine } from "@/lib/tax";
 
 /**
  * Part payments still waiting to be used: every one recorded since the last full payment.
@@ -25,7 +27,7 @@ export function openBill(person: BillPerson & { id: number }) {
   const bill = invoiceFor(person, parts.charges, parts);
   const received = partPaid(person.id);
   const balance = Math.max(0, bill.due - received);
-  return { ...parts, due: bill.due, lines: bill.lines, partPaid: received, balance, covered: received > 0 && bill.due > 0 && balance === 0 };
+  return { ...parts, due: bill.due, lines: bill.lines, tax: bill.tax, partPaid: received, balance, covered: received > 0 && bill.due > 0 && balance === 0 };
 }
 
 /** What a payment of this amount does to the open bill. The lines of a closing payment add up to the bill less what came earlier. */
@@ -36,6 +38,27 @@ export function applyPayment(person: BillPerson & { id: number }, amount: number
   return { kind: "full" as const, lineItems: JSON.stringify(withReceived(lines, open.partPaid)), balance: 0 };
 }
 
-export function withReceived(lines: { description: string; amount: number }[], received: number) {
+/**
+ * Marks everything on a fully paid bill as billed and moves each renewal on by its own period.
+ * `person` is the subscriber as they were billed. Call it inside the transaction that records the payment.
+ */
+export function closeBill(person: BillPerson & { id: number; renew_date: string; promise_on: string }, paidOn: string, periodEnd: string) {
+  const charges = listCustomerCharges(person.id);
+  const extraPlans = listCustomerExtraPlans(person.id);
+  const { usedDiscounts } = invoiceFor(person, charges, { discounts: listCustomerDiscounts(person.id), extraPlans });
+  const kept = isDate(person.promise_on) && paidOn <= person.promise_on;
+  const lateOn = paidOn > person.renew_date && !kept ? paidOn : "";
+  const next = (line: { renews_on: string; bill_cycle: string }) => renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, lateOn);
+  for (const plan of extraPlans) run("UPDATE customer_extra_plans SET renews_on = ? WHERE id = ?", next(plan), plan.id);
+  for (const charge of charges) {
+    if (charge.frequency === "once") run("UPDATE customer_charges SET billed = 1 WHERE id = ?", charge.id);
+    else if (charge.bill_cycle) run("UPDATE customer_charges SET renews_on = ? WHERE id = ?", next(charge), charge.id);
+  }
+  for (const id of usedDiscounts) run("UPDATE customer_discounts SET billed = 1 WHERE id = ? AND frequency = 'once'", id);
+  run("UPDATE customers SET renew_date = ?, status = 'active', promise_on = '', promise_was_down = 0 WHERE id = ?", periodEnd, person.id);
+  if (person.plan_frequency === "once") run("UPDATE customers SET plan_billed = 1 WHERE id = ?", person.id);
+}
+
+export function withReceived(lines: BillLine[], received: number): BillLine[] {
   return received > 0 ? [...lines, { description: RECEIVED_EARLIER, amount: -received }] : lines;
 }

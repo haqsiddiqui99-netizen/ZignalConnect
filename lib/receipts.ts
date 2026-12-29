@@ -2,7 +2,7 @@ import { many, one, run } from "@/lib/db";
 import { CATALOG, isProductPlan } from "@/lib/entitlements";
 import { formatDate, formatInr, formatStamp, nowStamp, todayISO } from "@/lib/format";
 import { getPlatformProfile, getProvider, getUsage, trialStatus } from "@/lib/queries";
-import { RECEIVED_EARLIER, gstAdded, gstIncluded, gstMode } from "@/lib/tax";
+import { RECEIVED_EARLIER, closedInvoiceView, gstAdded, gstIncluded, gstMode, type BillLine } from "@/lib/tax";
 import type { ReceiptDoc } from "@/components/receipt-sheet";
 
 export type DeskCharge = {
@@ -83,27 +83,33 @@ type IncomeRow = {
 };
 
 function storedLines(row: IncomeRow) {
-  if (!row.line_items) return [] as { description: string; amount: number }[];
+  if (!row.line_items) return [] as BillLine[];
   try {
-    const parsed = JSON.parse(row.line_items) as { description?: string; amount?: number }[];
+    const parsed = JSON.parse(row.line_items) as Partial<BillLine>[];
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((line) => line.description && Number.isInteger(line.amount) && (line.amount as number) !== 0) as {
-      description: string;
-      amount: number;
-    }[];
+    return parsed.filter((line) => line.description && Number.isInteger(line.amount) && (line.amount as number) !== 0) as BillLine[];
   } catch {
     return [];
   }
 }
 
 /** This receipt is only for the balance. The earlier part payments have their own, and the closed invoice has the full breakdown. */
-function balanceLine(stored: { description: string; amount: number }[], paid: number, received: number) {
-  const items = stored.filter((line) => line.amount > 0).map((line) => line.description).join("; ");
+function balanceLine(stored: BillLine[], paid: number, received: number) {
+  const items = stored.filter((line) => line.amount > 0 && !line.gst).map((line) => line.description).join("; ");
   return {
     description: `Balance of ${formatInr(paid + received)} bill, after ${formatInr(received)} received earlier: ${items}`,
     sac: "998422",
     amount: paid,
   };
+}
+
+/** The tax in this payment, by rate, when the bill kept its tax lines. A balance carries its share of the whole bill's tax. */
+function keptTax(row: IncomeRow, stored: BillLine[], received: number) {
+  if (!stored.some((line) => line.gst)) return null;
+  const share = row.amount / (row.amount + received);
+  const round = (value: number) => Math.round(value * 100) / 100;
+  const taxes = closedInvoiceView(row.line_items, row.amount).tax.taxes.map((tax) => ({ rate: tax.rate, cgst: round(tax.cgst * share), sgst: round(tax.sgst * share) }));
+  return { taxes, taxable: round(row.amount - taxes.reduce((sum, tax) => sum + tax.cgst + tax.sgst, 0)) };
 }
 
 function buildIncome(row: IncomeRow): ReceiptDoc {
@@ -114,7 +120,7 @@ function buildIncome(row: IncomeRow): ReceiptDoc {
     received > 0
       ? [balanceLine(stored, row.amount, received)]
       : stored.length > 0
-      ? stored.map((line) => ({ description: line.description, sac: "998422", amount: line.amount }))
+      ? stored.map((line) => ({ description: line.description, sac: line.gst ? "" : "998422", amount: line.amount }))
       : [
           {
             description: `${partial}${row.plan_name}, ${formatDate(row.period_start)} to ${formatDate(row.period_end)}`,
@@ -150,6 +156,7 @@ function buildIncome(row: IncomeRow): ReceiptDoc {
     igst: 0,
     total: row.amount,
     gstMode: "none",
+    ...keptTax(row, stored, received),
     method: row.method,
     reference: row.reference,
     period: `${formatDate(row.period_start)} to ${formatDate(row.period_end)}`,
