@@ -1,4 +1,5 @@
 // Automatic disconnects, cancelled payments, part-payment tax and the admin's sign-in code. Run by desk-safety.test.mjs.
+import { createHmac } from "node:crypto";
 const { getDb, run, one } = await import("../lib/db.ts");
 const { applyPayment, cancelPayment, closeBill, openBill } = await import("../lib/balance.ts");
 const { listBillingChanges } = await import("../lib/billing-history.ts");
@@ -131,11 +132,11 @@ out.offAtFirst = operatorCodeOn(operator);
 const secret = pendingOperatorSecret(operator);
 out.sameSecret = secret === pendingOperatorSecret(operator) && secret !== newTotpSecret();
 const codeNow = () => {
-  const step = Math.floor(Date.now() / 30000);
-  for (let n = 0; n < 1_000_000; n += 1) {
-    const code = String(n).padStart(6, "0");
-    if (matchTotp(secret, code, step - 1) === step) return code;
-  }
+  const bits = [...secret].map((letter) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(letter).toString(2).padStart(5, "0")).join("");
+  const counter = Buffer.alloc(8);
+  counter.writeUInt32BE(Math.floor(Date.now() / 30000), 4);
+  const mac = createHmac("sha1", Buffer.from(bits.match(/.{8}/g).map((byte) => parseInt(byte, 2)))).update(counter).digest();
+  return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 };
 const code = codeNow();
 out.wrong = confirmOperatorSecret(operator, code === "000000" ? "000001" : "000000");

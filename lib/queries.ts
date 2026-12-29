@@ -206,6 +206,8 @@ export type ProviderRecord = {
   line_secret: string;
   line_db: string;
   line_coa: string;
+  line_tls: number;
+  line_cert: string;
   quit_on: string;
   quit_reason: string;
   closed_at: string;

@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 15;
+const SCHEMA = 16;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -489,6 +489,8 @@ function ensureReceiptSchema(db: DatabaseSync) {
   if (!billColumns.has("line_secret")) db.exec("ALTER TABLE providers ADD COLUMN line_secret TEXT NOT NULL DEFAULT ''");
   if (!billColumns.has("line_db")) db.exec("ALTER TABLE providers ADD COLUMN line_db TEXT NOT NULL DEFAULT ''");
   if (!billColumns.has("line_coa")) db.exec("ALTER TABLE providers ADD COLUMN line_coa TEXT NOT NULL DEFAULT ''");
+  if (!billColumns.has("line_tls")) db.exec("ALTER TABLE providers ADD COLUMN line_tls INTEGER NOT NULL DEFAULT 0");
+  if (!billColumns.has("line_cert")) db.exec("ALTER TABLE providers ADD COLUMN line_cert TEXT NOT NULL DEFAULT ''");
   if (!billColumns.has("quit_on")) db.exec("ALTER TABLE providers ADD COLUMN quit_on TEXT NOT NULL DEFAULT ''");
   if (!billColumns.has("quit_reason")) db.exec("ALTER TABLE providers ADD COLUMN quit_reason TEXT NOT NULL DEFAULT ''");
   if (!billColumns.has("closed_at")) db.exec("ALTER TABLE providers ADD COLUMN closed_at TEXT NOT NULL DEFAULT ''");

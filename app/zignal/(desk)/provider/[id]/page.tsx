@@ -306,7 +306,8 @@ export default async function ProviderDeskPage({
       : provider.quit_on
         ? `Closing ${formatDate(provider.quit_on)}`
         : "Open";
-  const network = provider.line_kind === "mikrotik" ? "MikroTik" : provider.line_kind === "radius" ? "RADIUS" : "Not connected";
+  const box = provider.line_kind === "mikrotik" ? "MikroTik" : provider.line_kind === "radius" ? "RADIUS" : "";
+  const network = box ? `${box}, ${provider.line_tls ? "encrypted" : "not encrypted"}` : "Not connected";
   const from = people.total === 0 ? 0 : (people.page - 1) * 50 + 1;
   const to = (people.page - 1) * 50 + people.rows.length;
 

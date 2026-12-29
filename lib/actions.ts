@@ -47,7 +47,7 @@ import { addHit, clearHits, clientIp, HOUR, isBlocked, MINUTE } from "@/lib/rate
 import { seal } from "@/lib/secret-box";
 import { complaintCode, complaintIsFinished, isComplaintStatus, slaHoursFor } from "@/lib/complaints";
 import { isLineStatus, type LineStatus } from "@/lib/line-status";
-import { pushLine } from "@/lib/line-link";
+import { lineBox, pushLine, readCert, testLogin, type LineBox } from "@/lib/line-link";
 import {
   billCycleFromImport,
   cycleAmount,
@@ -449,27 +449,14 @@ export async function checkUserId(code: string, name: string, customerId?: numbe
 }
 
 async function syncNetworkLine(providerId: number, lineName: string, up: boolean, options?: { quietIfIdle?: boolean }) {
-  const provider = getProvider(providerId);
-  const kind = provider?.line_kind === "mikrotik" || provider?.line_kind === "radius" ? provider.line_kind : "";
-  if (!kind) {
+  const box = lineBox(getProvider(providerId));
+  if (!box) {
     return options?.quietIfIdle
       ? { state: "idle" as const, detail: "" }
       : { state: "idle" as const, detail: "Connect the network box in Settings to change the line." };
   }
   if (!lineName) return { state: "error" as const, detail: "Add the PPPoE username to change this line on the network." };
-  return pushLine(
-    {
-      kind,
-      host: provider?.line_host ?? "",
-      port: provider?.line_port ?? 0,
-      user: provider?.line_user ?? "",
-      secret: provider?.line_secret ?? "",
-      database: provider?.line_db ?? "",
-      coaSecret: provider?.line_coa ?? "",
-    },
-    lineName,
-    up,
-  );
+  return pushLine(box, lineName, up);
 }
 
 /** A line added with an old renewal date, or turned back on by the desk, is not cut again for that same bill. */
@@ -4251,8 +4238,17 @@ export async function saveLineLink(formData: FormData) {
   if (!/^[A-Za-z0-9.-]{1,253}$/.test(host) || host.includes("..") || host.startsWith(".") || host.endsWith(".")) {
     go("/provider/settings", { error: "Enter the router or database address." });
   }
+  // Only a box saved before encryption was available may stay as it is, and only at the same address.
+  const encrypted = readText(formData, "line_tls") !== "0";
+  const sameBox = current.line_kind === kind && current.line_host === host;
+  if (!encrypted && (!sameBox || current.line_tls)) {
+    go("/provider/settings", { error: "A new network box needs an encrypted connection. Choose Encrypted." });
+  }
   const portRaw = readText(formData, "line_port");
-  const port = portRaw ? Number(portRaw) : kind === "mikrotik" ? 8728 : 3306;
+  const port = portRaw ? Number(portRaw) : kind === "radius" ? 3306 : encrypted ? 8729 : 8728;
+  if (encrypted && kind === "mikrotik" && port === 8728) {
+    go("/provider/settings", { error: "Port 8728 is not encrypted. Use the router's api-ssl port, which is 8729 unless you changed it." });
+  }
   if (!Number.isInteger(port) || port < 1 || port > 65535) go("/provider/settings", { error: "Enter a port between 1 and 65535." });
   const user = readText(formData, "line_user");
   if (user.length < 1 || user.length > 64) go("/provider/settings", { error: "Enter the login name for the network box." });
@@ -4267,9 +4263,23 @@ export async function saveLineLink(formData: FormData) {
   const coaInput = String(formData.get("line_coa") ?? "");
   const coa = kind === "radius" ? coaInput || current.line_coa : current.line_coa;
   if (coa.length > 200) go("/provider/settings", { error: "That disconnect secret is too long." });
+  let cert = "";
+  if (encrypted) {
+    const box: LineBox = { kind, host, port, user, secret, database, coaSecret: coa, encrypted, cert };
+    const shown = await readCert(box);
+    if ("error" in shown) go("/provider/settings", { error: `Nothing was saved. ${shown.error}` });
+    cert = shown.cert;
+    if (sameBox && current.line_port === port && current.line_cert && current.line_cert !== cert && formData.get("trust_new") !== "yes") {
+      go("/provider/settings", {
+        error: "Nothing was saved. This box now shows a different certificate. If you replaced it, tick \"Trust its new certificate\" and save again. If you did not, someone may be posing as your box.",
+      });
+    }
+    const problem = await testLogin({ ...box, cert });
+    if (problem) go("/provider/settings", { error: `Nothing was saved. ${problem}` });
+  }
   run(
     `UPDATE providers
-     SET line_kind = ?, line_host = ?, line_port = ?, line_user = ?, line_secret = ?, line_db = ?, line_coa = ?
+     SET line_kind = ?, line_host = ?, line_port = ?, line_user = ?, line_secret = ?, line_db = ?, line_coa = ?, line_tls = ?, line_cert = ?
      WHERE id = ?`,
     kind,
     host,
@@ -4278,14 +4288,17 @@ export async function saveLineLink(formData: FormData) {
     seal(secret),
     database,
     seal(coa),
+    encrypted ? 1 : 0,
+    cert,
     session.providerId,
   );
   refresh();
+  if (!encrypted) go("/provider/settings", { notice: "Network box saved. Its connection is still not encrypted." });
   go("/provider/settings", {
     notice:
       kind === "mikrotik"
-        ? "MikroTik saved. Active, Paused, and Disconnect on a subscriber use this router when a PPPoE username is filled in."
-        : "RADIUS saved. Active allows the next login. Paused and Disconnect block it.",
+        ? "MikroTik connected and encrypted. Active, Paused, and Disconnect on a subscriber use this router when a PPPoE username is filled in."
+        : "RADIUS connected and encrypted. Active allows the next login. Paused and Disconnect block it.",
   });
 }
 

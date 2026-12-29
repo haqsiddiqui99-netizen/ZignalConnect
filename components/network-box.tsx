@@ -16,6 +16,9 @@ export function NetworkBoxFields({
   hasSecret,
   database,
   hasCoa,
+  open,
+  fingerprint,
+  trusted,
 }: {
   action: FormAction;
   kind: string;
@@ -25,18 +28,28 @@ export function NetworkBoxFields({
   hasSecret: boolean;
   database: string;
   hasCoa: boolean;
+  /** Saved before encryption was available, and still not encrypted. */
+  open: boolean;
+  fingerprint: string;
+  trusted: boolean;
 }) {
   const initial: Kind = kind === "mikrotik" || kind === "radius" ? kind : "";
   const [chosen, setChosen] = useState<Kind>(initial);
+  const [encrypted, setEncrypted] = useState(!open);
   const [portValue, setPortValue] = useState(port ? String(port) : "");
 
   function choose(next: Kind) {
     setChosen(next);
     setPortValue((current) => {
       if (next === "mikrotik" && (current === "" || current === "3306")) return "";
-      if (next === "radius" && (current === "" || current === "8728")) return "";
+      if (next === "radius" && (current === "" || current === "8728" || current === "8729")) return "";
       return current;
     });
+  }
+
+  function chooseSecurity(next: boolean) {
+    setEncrypted(next);
+    if (chosen === "mikrotik") setPortValue((current) => (current === "8728" || current === "8729" ? (next ? "8729" : "8728") : current));
   }
 
   const connection = (
@@ -62,7 +75,7 @@ export function NetworkBoxFields({
                 name="line_host"
                 defaultValue={host}
                 autoComplete="off"
-                placeholder={chosen === "mikrotik" ? "192.168.1.1" : "radius.example.com"}
+                placeholder={chosen === "mikrotik" ? "router.example.com" : "radius.example.com"}
               />
             </label>
             <label className="field">
@@ -72,7 +85,7 @@ export function NetworkBoxFields({
                 inputMode="numeric"
                 value={portValue}
                 onChange={(event) => setPortValue(event.target.value)}
-                placeholder={chosen === "mikrotik" ? "8728" : "3306"}
+                placeholder={chosen === "radius" ? "3306" : encrypted ? "8729" : "8728"}
               />
             </label>
           </div>
@@ -98,6 +111,26 @@ export function NetworkBoxFields({
               </label>
             </div>
           ) : null}
+          {open && chosen === kind ? (
+            <label className="field">
+              <span>Security</span>
+              <select name="line_tls" value={encrypted ? "1" : "0"} onChange={(event) => chooseSecurity(event.target.value === "1")}>
+                <option value="0">Not encrypted (as it is now)</option>
+                <option value="1">Encrypted</option>
+              </select>
+            </label>
+          ) : null}
+          {fingerprint && chosen === kind ? (
+            <p className="fine" style={{ overflowWrap: "anywhere" }}>
+              Encrypted. Certificate fingerprint: <code>{fingerprint}</code>
+            </p>
+          ) : null}
+          {trusted && chosen === kind ? <p className="fine">Encrypted, with a public certificate for this address.</p> : null}
+          {(fingerprint || trusted) && chosen === kind ? (
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input type="checkbox" name="trust_new" value="yes" style={{ width: "auto" }} /> Trust its new certificate (only if you replaced it)
+            </label>
+          ) : null}
           <p className="fine">
             {chosen === "radius"
               ? "Leave a password blank to keep the saved one. The disconnect secret is optional."
@@ -110,7 +143,9 @@ export function NetworkBoxFields({
           <p className="fine">The desk still saves line status. The network line does not change.</p>
         </>
       )}
-      <SubmitButton className="btn small">Save network box</SubmitButton>
+      <SubmitButton className="btn small" pendingLabel="Connecting…">
+        Save network box
+      </SubmitButton>
     </KeepForm>
   );
 }

@@ -3,7 +3,7 @@ import { openBill } from "@/lib/balance";
 import { recordLineCut } from "@/lib/billing-history";
 import { many, one, run } from "@/lib/db";
 import { addDays, indiaTime, isDate, todayISO } from "@/lib/format";
-import { pushLine } from "@/lib/line-link";
+import { lineBox, pushLine } from "@/lib/line-link";
 import { getProvider, getSubscriber } from "@/lib/queries";
 
 export const PROMISE_WINDOW_DAYS = 14;
@@ -24,22 +24,9 @@ export function renewalAfterPayment(renewDate: string, promiseOn: string, paidOn
 }
 
 async function pushCustomerLine(providerId: number, lineName: string, up: boolean) {
-  const provider = getProvider(providerId);
-  const kind = provider?.line_kind === "mikrotik" || provider?.line_kind === "radius" ? provider.line_kind : "";
-  if (!kind || !lineName) return;
-  return pushLine(
-    {
-      kind,
-      host: provider?.line_host ?? "",
-      port: provider?.line_port ?? 0,
-      user: provider?.line_user ?? "",
-      secret: provider?.line_secret ?? "",
-      database: provider?.line_db ?? "",
-      coaSecret: provider?.line_coa ?? "",
-    },
-    lineName,
-    up,
-  );
+  const box = lineBox(getProvider(providerId));
+  if (!box || !lineName) return;
+  return pushLine(box, lineName, up);
 }
 
 function upiWaiting(customerId: number) {

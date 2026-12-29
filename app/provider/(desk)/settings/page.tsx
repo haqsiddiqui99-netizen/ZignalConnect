@@ -12,6 +12,7 @@ import { KeepForm } from "@/components/keep-form";
 import { DeskQuitPanel } from "@/components/desk-quit";
 import { requireRole } from "@/lib/auth";
 import { settleDesk } from "@/lib/desk-close";
+import { certFingerprint, VERIFIED } from "@/lib/line-link";
 import { NetworkBoxFields } from "@/components/network-box";
 import { SavedPaymentFields } from "@/components/saved-payment";
 import { SubmitButton } from "@/components/submit-button";
@@ -33,6 +34,7 @@ export default async function DeskSettings({
   const query = await searchParams;
   const mobile = deskMobile(session.uid);
   const provider = getProvider(session.providerId);
+  const boxOpen = Boolean(provider?.line_kind) && !provider?.line_tls;
 
   const whatsAppAuto = whatsAppRemindersReady() && allows(session.productPlan, "sms");
   return (
@@ -102,11 +104,30 @@ export default async function DeskSettings({
       <article className="card">
         <h2>Network box</h2>
         <ul className="fine info-list">
-          <li>Choose MikroTik when you have a router address, username, and password. The port is 8728.</li>
+          <li>Choose MikroTik when you have a router address, username, and password. The encrypted port is 8729.</li>
           <li>Choose RADIUS only when you also have a database name. The port is 3306.</li>
           <li>Active turns the line on. Paused, Disconnect, Collection, and Write off turn it off.</li>
-          <li>Use an address this website can reach. Leave this blank and the desk still saves the status.</li>
+          <li>Use a public address this website can reach. Leave this blank and the desk still saves the status.</li>
         </ul>
+        {boxOpen ? (
+          <p>
+            <strong>This connection is not encrypted.</strong> The login name and password can be read on the way. Follow the steps below, then
+            choose Encrypted under Security.
+          </p>
+        ) : null}
+        <details className="add-fold">
+          <summary>Prepare your router or RADIUS database</summary>
+          <p>On a MikroTik router, open a terminal and run these. Choose your own password.</p>
+          <pre style={{ whiteSpace: "pre-wrap" }}>{MIKROTIK_STEPS}</pre>
+          <p>
+            In the firewall, allow port 8729. When the connection works here, turn off the old one with <code>/ip service disable api</code>, unless
+            something else uses it.
+          </p>
+          <p>
+            For RADIUS, turn on TLS in MySQL or MariaDB. MySQL 5.7 and later usually has it on already. Then make this website&apos;s login require it:
+          </p>
+          <pre style={{ whiteSpace: "pre-wrap" }}>{RADIUS_STEPS}</pre>
+        </details>
         {session.isOwner ? (
           <NetworkBoxFields
             action={saveLineLink}
@@ -117,6 +138,9 @@ export default async function DeskSettings({
             hasSecret={Boolean(provider?.line_secret)}
             database={provider?.line_db ?? ""}
             hasCoa={Boolean(provider?.line_coa)}
+            open={boxOpen}
+            fingerprint={provider?.line_kind ? certFingerprint(provider.line_cert) : ""}
+            trusted={provider?.line_cert === VERIFIED}
           />
         ) : (
           <p>{networkSummary(provider)}</p>
@@ -288,6 +312,16 @@ export default async function DeskSettings({
     </>
   );
 }
+
+const MIKROTIK_STEPS = `/certificate add name=zignal-ca common-name=zignal-ca key-size=2048 days-valid=3650 key-usage=key-cert-sign,crl-sign
+/certificate sign zignal-ca
+/certificate add name=zignal common-name=zignal key-size=2048 days-valid=3650 key-usage=digital-signature,key-encipherment,tls-server
+/certificate sign zignal ca=zignal-ca
+/ip service set api-ssl certificate=zignal disabled=no
+/user group add name=zignal policy=api,read,write
+/user add name=zignal group=zignal password=YOUR-PASSWORD`;
+
+const RADIUS_STEPS = "ALTER USER 'zignal'@'%' REQUIRE SSL;";
 
 function networkSummary(provider: ProviderRecord | undefined) {
   if (provider?.line_kind === "mikrotik") return `MikroTik · ${provider.line_host || "address not set"}. The owner can change this.`;

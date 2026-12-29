@@ -1,6 +1,9 @@
 import crypto from "node:crypto";
 import dgram from "node:dgram";
 import net from "node:net";
+import tls from "node:tls";
+import { BoxError, boxAddress, isPublicAddress } from "@/lib/box-address";
+import type { ProviderRecord } from "@/lib/queries";
 
 export type LineBox = {
   kind: "mikrotik" | "radius";
@@ -10,7 +13,34 @@ export type LineBox = {
   secret: string;
   database: string;
   coaSecret: string;
+  /** False only for a box saved before encryption was available. */
+  encrypted: boolean;
+  /** VERIFIED, or the exact certificate (base64) the box showed when the owner saved it. */
+  cert: string;
 };
+
+/** The certificate is a public one that matches the address, so it may be renewed without asking the owner. */
+export const VERIFIED = "verified";
+
+export function lineBox(provider: ProviderRecord | undefined): LineBox | null {
+  if (!provider || (provider.line_kind !== "mikrotik" && provider.line_kind !== "radius")) return null;
+  return {
+    kind: provider.line_kind,
+    host: provider.line_host,
+    port: provider.line_port,
+    user: provider.line_user,
+    secret: provider.line_secret,
+    database: provider.line_db,
+    coaSecret: provider.line_coa,
+    encrypted: Boolean(provider.line_tls),
+    cert: provider.line_cert,
+  };
+}
+
+/** The certificate's SHA-256 fingerprint, as RouterOS prints it. */
+export function certFingerprint(cert: string) {
+  return cert && cert !== VERIFIED ? crypto.createHash("sha256").update(Buffer.from(cert, "base64")).digest("hex") : "";
+}
 
 export type LinePush = { state: "ok" | "warn" | "error"; detail: string };
 
@@ -29,6 +59,72 @@ export async function pushLine(box: LineBox, lineName: string, up: boolean): Pro
   if (box.kind === "mikrotik") return mikrotikPush(box, lineName, up);
   if (!box.database) return { state: "error", detail: "The network line did not change. The RADIUS database name is missing." };
   return radiusPush(box, lineName, up);
+}
+
+/** Shown by the box during the handshake, before any login is sent. */
+function shownCert(socket: tls.TLSSocket, host: string) {
+  if (socket.authorized && !net.isIP(host)) return VERIFIED;
+  return socket.getPeerCertificate().raw?.toString("base64") ?? "";
+}
+
+function checkCert(socket: tls.TLSSocket, box: LineBox) {
+  const shown = shownCert(socket, box.host);
+  if (shown && shown === box.cert) return null;
+  return new BoxError(
+    "Its certificate is not the one saved in Settings, so the password was not sent. If the certificate was replaced, the owner can save the network box again.",
+  );
+}
+
+/** Our own check in checkCert replaces the built-in one, because most routers make their own certificate. */
+function tlsOptions(host: string): tls.ConnectionOptions {
+  return { rejectUnauthorized: false, servername: net.isIP(host) ? undefined : host, minVersion: "TLSv1.2" };
+}
+
+/** Reads the certificate of the box without logging in. */
+export async function readCert(box: LineBox): Promise<{ cert: string } | { error: string }> {
+  try {
+    if (box.kind === "mikrotik") {
+      const socket = await openTls(box);
+      const cert = shownCert(socket, box.host);
+      socket.destroy();
+      return cert ? { cert } : { error: "The router did not show a certificate." };
+    }
+    let cert = "";
+    const conn = await openRadius(box, (socket) => {
+      cert = shownCert(socket, box.host);
+      return new BoxError("Only the certificate was needed.");
+    }).catch((error) => {
+      if (!cert) throw error;
+    });
+    conn?.destroy();
+    return cert ? { cert } : { error: "The RADIUS database did not show a certificate." };
+  } catch (error) {
+    return { error: box.kind === "mikrotik" ? routerMessage(error) : radiusMessage(error) };
+  }
+}
+
+/** Logs in and changes nothing. Returns what went wrong, or "". */
+export async function testLogin(box: LineBox) {
+  try {
+    if (box.kind === "mikrotik") {
+      const socket = await openRouter(box);
+      try {
+        await login(socket, { buf: Buffer.alloc(0) }, box.user, box.secret);
+      } finally {
+        socket.destroy();
+      }
+    } else {
+      const conn = await openRadius(box);
+      try {
+        await conn.query("SELECT 1 FROM radcheck LIMIT 1");
+      } finally {
+        await conn.end().catch(() => {});
+      }
+    }
+    return "";
+  } catch (error) {
+    return box.kind === "mikrotik" ? routerMessage(error) : radiusMessage(error);
+  }
 }
 
 function encodeLength(length: number) {
@@ -162,6 +258,52 @@ function openSocket(host: string, port: number) {
   });
 }
 
+async function openTls(box: LineBox) {
+  const address = await boxAddress(box.host);
+  return new Promise<tls.TLSSocket>((resolve, reject) => {
+    const socket = tls.connect({ ...tlsOptions(box.host), host: address, port: box.port || 8729 });
+    let reached = false;
+    const fail = () => {
+      clearTimeout(timer);
+      socket.destroy();
+      reject(
+        new BoxError(
+          reached
+            ? "The router did not accept an encrypted connection. Check that its api-ssl service has a certificate."
+            : "The router did not answer. Check that its api-ssl service is on and its firewall allows this website.",
+        ),
+      );
+    };
+    const timer = setTimeout(fail, WAIT_MS);
+    socket.once("connect", () => {
+      reached = true;
+    });
+    socket.once("error", fail);
+    socket.once("close", fail);
+    socket.once("secureConnect", () => {
+      clearTimeout(timer);
+      socket.off("error", fail);
+      socket.off("close", fail);
+      socket.setTimeout(WAIT_MS);
+      socket.on("timeout", () => socket.destroy(new Error("The router did not answer.")));
+      socket.on("error", () => {});
+      resolve(socket);
+    });
+  });
+}
+
+/** Ready for the login. An encrypted box has already proved it is the saved one. */
+async function openRouter(box: LineBox) {
+  if (!box.encrypted) return openSocket(await boxAddress(box.host), box.port || 8728);
+  const socket = await openTls(box);
+  const problem = checkCert(socket, box);
+  if (problem) {
+    socket.destroy();
+    throw problem;
+  }
+  return socket;
+}
+
 async function call(socket: net.Socket, holder: { buf: Buffer }, words: string[]) {
   socket.write(encodeSentence(words));
   const rows: Record<string, string>[] = [];
@@ -200,6 +342,7 @@ async function login(socket: net.Socket, holder: { buf: Buffer }, user: string, 
 }
 
 function routerMessage(error: unknown) {
+  if (error instanceof BoxError) return error.message;
   if (error instanceof Error && error.message.startsWith("The router")) return error.message;
   const code = typeof error === "object" && error && "code" in error ? String((error as { code?: string }).code) : "";
   if (code === "ENOTFOUND" || code === "ECONNREFUSED" || code === "ETIMEDOUT" || code === "EHOSTUNREACH" || code === "ECONNRESET" || code === "EAI_AGAIN") {
@@ -211,7 +354,7 @@ function routerMessage(error: unknown) {
 async function mikrotikPush(box: LineBox, lineName: string, up: boolean): Promise<LinePush> {
   let socket: net.Socket | null = null;
   try {
-    socket = await openSocket(box.host, box.port || 8728);
+    socket = await openRouter(box);
     const holder = { buf: Buffer.alloc(0) };
     await login(socket, holder, box.user, box.secret);
     const listed = await call(socket, holder, ["/ppp/secret/print", "=.proplist=.id", `?name=${lineName}`]);
@@ -304,8 +447,12 @@ function disconnectSession(host: string, secret: string, username: string, sessi
 }
 
 function radiusMessage(error: unknown) {
+  if (error instanceof BoxError) return error.message;
   const code = typeof error === "object" && error && "code" in error ? String((error as { code?: string }).code) : "";
   if (code === "ER_ACCESS_DENIED_ERROR" || code === "ER_ACCESS_DENIED_NO_PASSWORD_ERROR") return "The RADIUS database refused the login.";
+  if (code === "HANDSHAKE_NO_SSL_SUPPORT" || code === "HANDSHAKE_SSL_ERROR") {
+    return "The RADIUS database did not accept an encrypted connection. Turn on TLS in MySQL or MariaDB.";
+  }
   if (code === "ER_BAD_DB_ERROR") return "That RADIUS database name was not found.";
   if (code === "ER_NO_SUCH_TABLE") return "The RADIUS database is missing radcheck or radacct.";
   if (
@@ -330,9 +477,23 @@ async function radiusPush(box: LineBox, lineName: string, up: boolean): Promise<
   }
 }
 
-async function radiusUpdate(box: LineBox, lineName: string, up: boolean): Promise<LinePush> {
-  const mysql = await import("mysql2/promise");
-  const conn = await mysql.createConnection({
+/** The parts of a mysql2 connection that its own startTLS uses. */
+type TlsHook = {
+  stream: net.Socket;
+  packetParser: { execute: (data: Buffer) => void };
+  _handleNetworkError: (error: Error) => void;
+  startTLS: (onSecure: (error?: Error) => void) => void;
+};
+
+/**
+ * mysql2 cannot be told to trust one exact certificate, so its startTLS is replaced with one that asks `check` before
+ * the login is sent. If a later mysql2 stops calling startTLS, its own strict check applies and the connection is
+ * refused, never left open.
+ */
+async function openRadius(box: LineBox, check: (socket: tls.TLSSocket) => Error | null = (socket) => checkCert(socket, box)) {
+  const mysql = await import("mysql2");
+  const address = await boxAddress(box.host);
+  const conn = mysql.createConnection({
     host: box.host,
     port: box.port || 3306,
     user: box.user,
@@ -340,7 +501,49 @@ async function radiusUpdate(box: LineBox, lineName: string, up: boolean): Promis
     database: box.database,
     connectTimeout: WAIT_MS,
     multipleStatements: false,
+    stream: () => net.connect({ host: address, port: box.port || 3306, noDelay: true }),
+    ...(box.encrypted ? { ssl: { rejectUnauthorized: true, verifyIdentity: true } } : {}),
   });
+  conn.on("error", () => {});
+  let refused: Error | null = null;
+  const hook = conn as unknown as TlsHook;
+  hook.startTLS = function startTLS(onSecure) {
+    let answered = false;
+    const answer = (error?: Error) => {
+      if (answered) return;
+      answered = true;
+      onSecure(error);
+    };
+    this.stream.removeAllListeners("data");
+    const secure = tls.connect({ ...tlsOptions(box.host), socket: this.stream });
+    secure.once("secureConnect", () => {
+      refused = check(secure);
+      if (refused) secure.destroy();
+      answer(refused ?? undefined);
+    });
+    secure.on("error", (error) => (answered ? this._handleNetworkError(error) : answer(error)));
+    secure.on("data", (data) => this.packetParser.execute(data));
+    this.stream = secure;
+  };
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      conn.promise().connect(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new BoxError("The RADIUS database did not answer.")), WAIT_MS);
+      }),
+    ]);
+  } catch (error) {
+    conn.destroy();
+    throw refused ?? error;
+  } finally {
+    clearTimeout(timer);
+  }
+  return conn.promise();
+}
+
+async function radiusUpdate(box: LineBox, lineName: string, up: boolean): Promise<LinePush> {
+  const conn = await openRadius(box);
   try {
     await conn.execute("DELETE FROM radcheck WHERE username = ? AND attribute = 'Auth-Type' AND op = ':=' AND value = 'Reject'", [lineName]);
     if (up) return { state: "ok", detail: "The line can connect again." };
@@ -358,7 +561,9 @@ async function radiusUpdate(box: LineBox, lineName: string, up: boolean): Promis
     for (const session of sessions) {
       const nas = String(session.nasipaddress ?? "");
       const sessionId = String(session.acctsessionid ?? "");
-      if (!nas || !(await disconnectSession(nas, box.coaSecret, lineName, sessionId))) failed += 1;
+      // The address comes from the ISP's own database, so it gets the same check as the box.
+      const allowed = process.env.NODE_ENV !== "production" || isPublicAddress(nas);
+      if (!nas || !allowed || !(await disconnectSession(nas, box.coaSecret, lineName, sessionId))) failed += 1;
     }
     if (failed === 0) return { state: "ok", detail: "The line is blocked on RADIUS and the current session was dropped." };
     return { state: "warn", detail: "The line is blocked for the next login. The current session could not be dropped." };

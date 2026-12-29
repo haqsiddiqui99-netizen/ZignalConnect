@@ -47,8 +47,8 @@ export default async function OperatorCodeSetup({ searchParams }: { searchParams
             <span>6-digit code</span>
             <input name="code" inputMode="numeric" autoComplete="one-time-code" required minLength={6} maxLength={7} />
           </label>
-          <label>
-            <input type="checkbox" required /> I have saved the recovery codes
+          <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input type="checkbox" required style={{ width: "auto" }} /> I have saved the recovery codes
           </label>
           <SubmitButton>Turn on and continue</SubmitButton>
         </KeepForm>
