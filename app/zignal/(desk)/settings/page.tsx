@@ -1,4 +1,4 @@
-import { changeOperatorPassword, restorePlanCoupon, retirePlanCoupon, saveOperatorSettings, savePlanCoupon, savePlatformProfile } from "@/lib/actions";
+import { changeOperatorPassword, resetOperatorCode, restorePlanCoupon, retirePlanCoupon, saveOperatorSettings, savePlanCoupon, savePlatformProfile } from "@/lib/actions";
 import { requireOperator } from "@/lib/auth";
 import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
@@ -68,6 +68,17 @@ export default async function OperatorSettings({
             </label>
             <SubmitButton className="btn small">Update password</SubmitButton>
           </KeepForm>
+          <details className="add-fold">
+            <summary>Set up a new phone</summary>
+            <KeepForm action={resetOperatorCode} className="stack">
+              <p className="fine">Your sign-in code moves to a new authenticator app. The old app and the old recovery codes stop working.</p>
+              <label className="field">
+                <span>Current password</span>
+                <input name="current_password" type="password" autoComplete="current-password" required />
+              </label>
+              <SubmitButton className="btn small">Continue</SubmitButton>
+            </KeepForm>
+          </details>
         </article>
       </section>
       <article className="card" style={{ maxWidth: 720 }}>

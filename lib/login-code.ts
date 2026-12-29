@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { clearLoginChallenge, readLoginChallenge, setLoginChallenge } from "@/lib/auth";
 import { one, run } from "@/lib/db";
+import { checkOperatorCode } from "@/lib/operator-code";
 
 /** Desk sign-in sends a 6-digit code after the password. */
 export const LOGIN_CODE_ENABLED = true;
@@ -75,6 +76,21 @@ export async function beginLoginCode(input: { userId: number; kind: LoginKind; e
   return code;
 }
 
+/** The Zignal admin's code comes from an authenticator app, so nothing is sent. The row counts the wrong tries. */
+export async function beginAppCode(userId: number, email: string) {
+  sweep();
+  run("DELETE FROM login_codes WHERE user_id = ? AND account_kind = 'operator'", userId);
+  const now = Date.now();
+  const inserted = run(
+    "INSERT INTO login_codes (user_id, account_kind, email, channel, phone, code_hash, expires_at, attempts, created_at) VALUES (?, 'operator', ?, 'app', '', '', ?, 0, ?)",
+    userId,
+    email,
+    String(now + MINUTES * 60 * 1000),
+    String(now),
+  );
+  await setLoginChallenge(Number(inserted.lastInsertRowid));
+}
+
 export async function dropLoginCode() {
   const id = await readLoginChallenge();
   if (id) run("DELETE FROM login_codes WHERE id = ?", id);
@@ -99,7 +115,7 @@ async function currentRow() {
 export async function pendingLogin() {
   const row = await currentRow();
   if (!row) return null;
-  const channel = row.channel === "whatsapp" ? "whatsapp" : "email";
+  const channel = row.channel === "whatsapp" || row.channel === "app" ? row.channel : "email";
   return {
     channel,
     where: channel === "whatsapp" ? maskPhone(row.phone) : maskEmail(row.email),
@@ -109,7 +125,7 @@ export async function pendingLogin() {
 
 export async function replaceLoginCode() {
   const row = await currentRow();
-  if (!row) return { ok: false as const, reason: "expired" as const };
+  if (!row || row.channel === "app") return { ok: false as const, reason: "expired" as const };
   const waitMs = LOGIN_CODE_RESEND_MS - (Date.now() - Number(row.created_at));
   if (waitMs > 0) {
     return { ok: false as const, reason: "soon" as const, waitSec: Math.max(1, Math.ceil(waitMs / 1000)) };
@@ -130,7 +146,7 @@ export async function replaceLoginCode() {
 export async function checkLoginCode(code: string) {
   const row = await currentRow();
   if (!row) return { ok: false as const, reason: "expired" as const };
-  if (!codesMatch(row.code_hash, code)) {
+  if (!(row.channel === "app" ? checkOperatorCode(row.user_id, code) : codesMatch(row.code_hash, code))) {
     const attempts = row.attempts + 1;
     if (attempts >= MAX_ATTEMPTS) {
       run("DELETE FROM login_codes WHERE id = ?", row.id);

@@ -17,7 +17,7 @@ import { connectionId, formatStamp } from "@/lib/format";
 import { presetReminder } from "@/lib/reminder-text";
 import { whatsAppRemindersReady } from "@/lib/whatsapp";
 import { settleExpiredPromises } from "@/lib/promise-pay";
-import { getSubscriber, listChargeCatalogue, listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans, listDiscountCatalogue, listPayments, listPlans, listReminders } from "@/lib/queries";
+import { getSubscriber, listCancelledPayments, listChargeCatalogue, listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans, listDiscountCatalogue, listPayments, listPlans, listReminders } from "@/lib/queries";
 
 const TABS = [
   { id: "account", label: "Account" },
@@ -75,7 +75,7 @@ export default async function CustomerDetailPage({
   const offerOptions = tab === "plans" ? listDiscountCatalogue(session.providerId) : [];
   const allHistory = query.history === "all";
   // One more than is shown, to know whether there are older ones.
-  const history = tab === "plans" ? listBillingChanges(person.id, allHistory ? 1000 : HISTORY_SHOWN + 1) : [];
+  const history = tab === "plans" || tab === "payment" ? listBillingChanges(person.id, allHistory ? 1000 : HISTORY_SHOWN + 1, tab === "payment" ? "payments" : "bill") : [];
   const invoiceView = query.view === "closed" ? "closed" : "open";
 
   return (
@@ -129,16 +129,19 @@ export default async function CustomerDetailPage({
           discounts={discounts}
           extraPlans={extraPlans}
           payments={payments}
+          cancelled={tab === "payment" ? listCancelledPayments(person.id) : []}
+          isOwner={session.isOwner}
           partPaid={billing ? partPaid(person.id) : 0}
           line={query.line ?? ""}
           part={tab}
           view={invoiceView}
         />
       ) : null}
-      {tab === "plans" ? (
+      {tab === "plans" || tab === "payment" ? (
         <BillingHistory
+          about={tab === "payment" ? "Every payment that was edited or cancelled" : "Every change to this subscriber's plans, charges, discounts and automatic disconnects"}
           changes={allHistory ? history : history.slice(0, HISTORY_SHOWN)}
-          more={!allHistory && history.length > HISTORY_SHOWN ? `/provider/subscriber/${person.id}?tab=plans&history=all` : ""}
+          more={!allHistory && history.length > HISTORY_SHOWN ? `/provider/subscriber/${person.id}?tab=${tab}&history=all` : ""}
         />
       ) : null}
       {tab === "reminders" ? (

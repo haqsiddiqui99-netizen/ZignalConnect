@@ -1,4 +1,4 @@
-import { inviteStaff, reissueStaffPassword } from "@/lib/actions";
+import { inviteStaff, reissueStaffPassword, removeStaff } from "@/lib/actions";
 import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
@@ -34,7 +34,7 @@ export default async function TeamPage({
         </div>
       </header>
       <Banner error={query.error} notice={query.notice} />
-      <section className="split">
+      <section className="stack">
         <article className="card">
           <h2>People with a desk login</h2>
           <div className="table-wrap">
@@ -46,6 +46,7 @@ export default async function TeamPage({
                   <th>Email</th>
                   {session.isOwner ? <th>Password</th> : null}
                   <th>Role</th>
+                  {session.isOwner ? <th></th> : null}
                 </tr>
               </thead>
               <tbody>
@@ -69,6 +70,22 @@ export default async function TeamPage({
                       </td>
                     ) : null}
                     <td>{person.is_owner ? "Owner" : "Staff"}</td>
+                    {session.isOwner ? (
+                      <td>
+                        {person.is_owner ? null : (
+                          <details>
+                            <summary>Remove</summary>
+                            <form action={removeStaff} className="stack">
+                              <input type="hidden" name="staff_id" value={person.id} />
+                              <p className="fine">{person.name} is signed out at once and cannot sign in again. Their open complaints move to you.</p>
+                              <SubmitButton className="btn small" pendingLabel="Removing…">
+                                Remove {person.name}
+                              </SubmitButton>
+                            </form>
+                          </details>
+                        )}
+                      </td>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>

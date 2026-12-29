@@ -125,6 +125,15 @@ export type Payment = {
   line_items?: string;
 };
 
+export type CancelledPayment = Pick<Payment, "id" | "amount" | "method" | "reference" | "paid_at"> & { reason: string; cancelled_at: string; cancelled_by: string };
+
+export function listCancelledPayments(customerId: number) {
+  return many<CancelledPayment>(
+    "SELECT id, amount, method, reference, paid_at, reason, cancelled_at, cancelled_by FROM cancelled_payments WHERE customer_id = ? ORDER BY id DESC",
+    customerId,
+  );
+}
+
 export type Reminder = {
   id: number;
   customer_id: number;
@@ -731,7 +740,7 @@ export function paymentYears(providerId?: number) {
      ${providerId ? "WHERE u.provider_id = ?" : ""}`,
     ...(providerId ? [providerId] : []),
   );
-  const now = new Date().getFullYear();
+  const now = Number(todayISO().slice(0, 4));
   const start = row?.min ? Number(row.min.slice(0, 4)) : now;
   const end = Math.max(now, row?.max ? Number(row.max.slice(0, 4)) : now);
   const years: number[] = [];

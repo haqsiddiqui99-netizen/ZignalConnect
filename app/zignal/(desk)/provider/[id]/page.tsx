@@ -620,7 +620,7 @@ export default async function ProviderDeskPage({
       </section>
       <article className="card">
         <p>
-          {facts.overdue} {facts.overdue === 1 ? "line is" : "lines are"} past the renewal date. A past-due line stays active until the ISP sets it to Paused, Disconnect, Collection, or Write off.
+          {facts.overdue} {facts.overdue === 1 ? "line is" : "lines are"} past the renewal date. A past-due line stays active until the ISP turns it off, unless Disconnect on non-pay is on for that subscriber.
         </p>
       </article>
       <article className="card account-sheet">

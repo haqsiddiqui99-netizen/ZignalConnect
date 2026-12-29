@@ -17,6 +17,12 @@ export function startMorningJob() {
             detail: `${result.whatsapp.sent} sent, ${result.whatsapp.failed} failed this run. ${result.whatsapp.detail}`,
           });
         }
+        if (result.lines.failed > 0) {
+          await reportError("disconnect on non-pay", new Error(`${result.lines.failed} line(s) could not be turned off`), {
+            cooldownMinutes: 6 * 60,
+            detail: `${result.lines.cut} turned off this run. The desk's router or RADIUS database did not accept the change. It is tried again every hour.`,
+          });
+        }
         // A failed reminder is tried again every hour, so one mail per six hours is enough to know about it.
         if (result.failed > 0) {
           return reportError("renewal reminders", new Error(`${result.failed} reminder email(s) could not be sent`), {

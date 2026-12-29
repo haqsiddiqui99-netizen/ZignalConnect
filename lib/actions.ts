@@ -2,8 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { authenticate, clearSession, getSession, offerUnsubscribeToken, requireOperator, requireRole, setSession } from "@/lib/auth";
-import { LOGIN_CODE_ENABLED, beginLoginCode, checkLoginCode, dropLoginCode, replaceLoginCode } from "@/lib/login-code";
+import { authenticate, clearSession, getOperatorBeforeCode, getSession, offerUnsubscribeToken, requireOperator, requireRole, savePassword, setSession } from "@/lib/auth";
+import { clearOperatorCode, confirmOperatorSecret, operatorCodeOn } from "@/lib/operator-code";
+import { LOGIN_CODE_ENABLED, beginAppCode, beginLoginCode, checkLoginCode, dropLoginCode, replaceLoginCode } from "@/lib/login-code";
 import { normalizeDate, parsePlanCsv, wholeUnits } from "@/lib/csv";
 import crypto from "crypto";
 import { execFile } from "node:child_process";
@@ -67,8 +68,8 @@ import { promiseAllowed, promiseWindow, renewalAfterPayment } from "@/lib/promis
 import { nextDeskFeeDate, postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { billClock, blankChargeAmount, extraPlanSettlement, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
-import { applyPayment, closeBill, openBill, withReceived } from "@/lib/balance";
-import { billingSnapshot, recordBillingChanges, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
+import { applyPayment, cancelPayment, closeBill, openBill, withReceived } from "@/lib/balance";
+import { billingSnapshot, recordBillingChanges, recordPaymentChange, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
 import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { paymentSource, readPaymentWorkbook } from "@/lib/payment-book";
@@ -146,9 +147,21 @@ export async function login(formData: FormData) {
     const closed = deskClosedMessage(user.id);
     if (closed) go("/", { error: closed });
   }
-  if (user.kind !== "desk" || user.role !== "admin" || !LOGIN_CODE_ENABLED) {
+  if (user.kind === "operator") {
+    if (!operatorCodeOn(user.id)) {
+      // First sign-in: this session only opens the page that sets up the code.
+      await setSession(user.id, "operator");
+      redirect("/zignal/setup");
+    }
+    if (isBlocked(`code:${user.email}`, CODES_PER_WINDOW, LOGIN_WINDOW)) {
+      go("/", { error: "Too many sign-in attempts. Wait 15 minutes, then try again." });
+    }
+    addHit(`code:${user.email}`);
+    await beginAppCode(user.id, user.email);
+    redirect("/?step=code");
+  }
+  if (user.role !== "admin" || !LOGIN_CODE_ENABLED) {
     await setSession(user.id, user.kind);
-    if (user.kind === "operator") redirect("/zignal");
     redirect(user.role === "admin" ? "/provider?welcome=1" : "/subscriber");
   }
   const desk = one<{ otp_via: string; support_phone: string; mobile: string }>(
@@ -188,7 +201,8 @@ export async function login(formData: FormData) {
 export async function confirmLogin(formData: FormData) {
   if (!LOGIN_CODE_ENABLED) redirect("/");
   const code = readText(formData, "code").replace(/\s+/g, "");
-  if (!/^\d{6}$/.test(code)) go("/?step=code", { error: "Enter the 6-digit sign-in code." });
+  // A Zignal admin may use a recovery code, such as "1a2b3-c4d5e", in its place.
+  if (!/^\d{6}$/.test(code) && !/^[0-9a-f]{5}-?[0-9a-f]{5}$/i.test(code)) go("/?step=code", { error: "Enter the 6-digit sign-in code." });
   const result = await checkLoginCode(code);
   if (!result.ok) {
     const error =
@@ -205,6 +219,30 @@ export async function confirmLogin(formData: FormData) {
   if (result.kind === "operator") redirect("/zignal");
   const person = one<{ role: string }>("SELECT role FROM users WHERE id = ?", result.userId);
   redirect(person?.role === "admin" ? "/provider?welcome=1" : "/subscriber");
+}
+
+export async function confirmOperatorCode(formData: FormData) {
+  const session = await getOperatorBeforeCode();
+  if (!session) redirect("/");
+  if (operatorCodeOn(session.uid)) redirect("/zignal");
+  const tries = `setup:${session.uid}`;
+  if (isBlocked(tries, LOGIN_TRIES_PER_IP, LOGIN_WINDOW)) go("/zignal/setup", { error: "Too many tries. Wait 15 minutes, then try again." });
+  if (!confirmOperatorSecret(session.uid, readText(formData, "code").replace(/\s+/g, ""))) {
+    addHit(tries);
+    go("/zignal/setup", { error: "That code does not match. Check that the phone's clock is set automatically, then enter the newest code." });
+  }
+  clearHits(tries);
+  go("/zignal/settings", { notice: "Your sign-in code is on. From now on, signing in needs the password and a code from the app." });
+}
+
+export async function resetOperatorCode(formData: FormData) {
+  const session = await requireOperator();
+  const user = one<{ password_hash: string }>("SELECT password_hash FROM platform_admins WHERE id = ?", session.uid);
+  if (!user || !verifyPassword(String(formData.get("current_password") ?? ""), user.password_hash)) {
+    go("/zignal/settings", { error: "The current password does not match." });
+  }
+  clearOperatorCode(session.uid);
+  redirect("/zignal/setup");
 }
 
 export async function resendLoginCode() {
@@ -433,6 +471,11 @@ async function syncNetworkLine(providerId: number, lineName: string, up: boolean
   );
 }
 
+/** A line added with an old renewal date, or turned back on by the desk, is not cut again for that same bill. */
+function leaveOverdueLineOn(customerId: number) {
+  run("UPDATE customers SET cut_for = renew_date WHERE id = ? AND renew_date < ?", customerId, todayISO());
+}
+
 function insertCustomPlan(providerId: number, amount: number) {
   const name = `custom:${providerId}:${Date.now()}:${Math.floor(Math.random() * 1_000_000)}`;
   const row = run(
@@ -610,6 +653,7 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
     );
     customerId = Number(customer.lastInsertRowid);
     run("UPDATE customers SET line_name = ?, user_code = ? WHERE id = ?", input.lineName, input.userCode, customerId);
+    leaveOverdueLineOn(customerId);
     for (const charge of charges.charges) {
       run(
         "INSERT INTO customer_charges (customer_id, kind, label, frequency, bill_cycle, amount, tax_included, tax_percent, activated_on, renews_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -717,6 +761,7 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
         id,
       );
     });
+    if (input.status === "active" && current.status !== "active") leaveOverdueLineOn(id);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -860,15 +905,14 @@ export async function completePasswordReset(formData: FormData) {
     go("/forgot", { error: "That reset link has expired. Start again." });
   }
   if (row.account_kind === "operator") {
-    run("UPDATE platform_admins SET password_hash = ? WHERE id = ?", hashPassword(nextPassword), row.user_id);
-    run("DELETE FROM password_resets WHERE user_id = ? AND account_kind = 'operator'", row.user_id);
+    savePassword(row.user_id, "operator", nextPassword);
     refresh();
-    await setSession(row.user_id, "operator");
-    redirect("/zignal");
+    // The email alone must not open the admin desk. Signing in still asks for the app's code.
+    go("/", { notice: "password" });
   }
   // Opening the emailed link proves the mailbox is theirs, so a desk owner who had not confirmed yet is confirmed now.
-  run("UPDATE users SET password_hash = ?, login_password = '', email_verified = 1 WHERE id = ?", hashPassword(nextPassword), row.user_id);
-  run("DELETE FROM password_resets WHERE user_id = ? AND account_kind = 'desk'", row.user_id);
+  run("UPDATE users SET email_verified = 1 WHERE id = ?", row.user_id);
+  savePassword(row.user_id, "desk", nextPassword);
   refresh();
   await setSession(row.user_id, "desk");
   redirect(row.role === "admin" ? "/provider" : "/subscriber");
@@ -966,7 +1010,7 @@ export async function recordPayment(formData: FormData) {
     );
     paymentId = Number(inserted.lastInsertRowid);
     if (kind === "full") {
-      closeBill(current, today, periodEnd);
+      closeBill(current, today, periodEnd, paymentId);
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -1014,7 +1058,7 @@ export async function closeCoveredBill(formData: FormData) {
       JSON.stringify(withReceived(lines, open.partPaid - last.amount)),
       last.id,
     );
-    closeBill(current, paidOn, periodEnd);
+    closeBill(current, paidOn, periodEnd, last.id);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -1411,15 +1455,54 @@ export async function updatePaymentDetails(formData: FormData) {
   const note = readText(formData, "note");
   const methods = ["UPI", "Card", "Net banking", "Cash", "Internet"];
   const back = `payment-${paymentId}`;
-  if (!one("SELECT id FROM payments WHERE id = ? AND customer_id = ?", paymentId, current.id)) {
-    billingGo(current.id, { tab: "payment", error: "That payment was not found on this account." });
-  }
+  if (!session.isOwner) billingGo(current.id, { tab: "payment", error: "Only the desk owner can change a recorded payment." });
+  const payment = one<{ amount: number; method: string; note: string; reference: string }>(
+    "SELECT amount, method, note, reference FROM payments WHERE id = ? AND customer_id = ?",
+    paymentId,
+    current.id,
+  );
+  if (!payment) billingGo(current.id, { tab: "payment", error: "That payment was not found on this account." });
   if (!Number.isInteger(amount) || amount <= 0) billingGo(current.id, { tab: "payment", line: back, error: "Enter the payment in whole rupees." });
-  if (!methods.includes(method)) billingGo(current.id, { tab: "payment", line: back, error: "Choose a payment method." });
+  if (!methods.includes(method) && method !== payment.method) billingGo(current.id, { tab: "payment", line: back, error: "Choose a payment method." });
   if (note.length > 200) billingGo(current.id, { tab: "payment", line: back, error: "Keep the payment note short." });
-  run("UPDATE payments SET amount = ?, method = ?, note = ?, receipt_snapshot = '' WHERE id = ? AND customer_id = ?", amount, method, note, paymentId, current.id);
+  const fields = [
+    { field: "Amount", from: formatInr(payment.amount), to: formatInr(amount) },
+    { field: "Method", from: payment.method, to: method },
+    { field: "Note", from: payment.note || "—", to: note || "—" },
+  ].filter((change) => change.from !== change.to);
+  if (fields.length === 0) billingGo(current.id, { tab: "payment", notice: "Nothing was changed on this payment." });
+  const db = getDb();
+  db.exec("BEGIN");
+  try {
+    run("UPDATE payments SET amount = ?, method = ?, note = ?, receipt_snapshot = '' WHERE id = ? AND customer_id = ?", amount, method, note, paymentId, current.id);
+    recordPaymentChange(current.id, session.name, payment.reference, "changed", fields);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
   refresh();
   billingGo(current.id, { tab: "payment", notice: "Payment updated. The renewal date is unchanged." });
+}
+
+export async function cancelRecordedPayment(formData: FormData) {
+  const session = await requireRole("admin");
+  const current = billingCustomer(session.providerId, formData);
+  const paymentId = Number(formData.get("payment_id"));
+  const reason = readText(formData, "reason");
+  const back = `cancel-${paymentId}`;
+  if (!session.isOwner) billingGo(current.id, { tab: "payment", error: "Only the desk owner can cancel a payment." });
+  if (reason.length < 3 || reason.length > 200) billingGo(current.id, { tab: "payment", line: back, error: "Give a short reason for cancelling this payment." });
+  const result = cancelPayment(current, session.providerId, paymentId, reason, session.name);
+  if (!result.ok) billingGo(current.id, { tab: "payment", line: back, error: result.error });
+  refresh();
+  const cut = current.disconnect_unpaid && result.renewDate < todayISO() ? " Disconnect on non-pay is on, so the line turns off in the next hourly check unless the bill is paid or promised." : "";
+  billingGo(current.id, {
+    tab: "payment",
+    notice: result.reopened
+      ? `Payment cancelled. The bill is open again and the renewal is back to ${formatDate(result.renewDate)}.${cut}`
+      : `Payment cancelled. It no longer counts toward the open bill.${cut}`,
+  });
 }
 
 export async function sendReminder(formData: FormData) {
@@ -1757,7 +1840,7 @@ function settleSubscriberBill(
       input.lineItems,
     );
     paymentId = Number(inserted.lastInsertRowid);
-    closeBill(current, today, periodEnd);
+    closeBill(current, today, periodEnd, paymentId);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -1996,9 +2079,10 @@ export async function changePassword(formData: FormData) {
   }
   if (nextPassword.length < 6) go("/subscriber", { error: "Use at least 6 characters for the new password." });
   if (nextPassword !== confirm) go("/subscriber", { error: "The new password and confirmation do not match." });
-  run("UPDATE users SET password_hash = ? WHERE id = ?", hashPassword(nextPassword), session.uid);
+  savePassword(session.uid, "desk", nextPassword);
+  await setSession(session.uid);
   refresh();
-  go("/subscriber", { notice: "Password updated." });
+  go("/subscriber", { notice: "Password updated. Other devices are signed out." });
 }
 
 export async function registerProvider(
@@ -2605,6 +2689,7 @@ export async function importCustomers(formData: FormData) {
         main.amount,
         main.cycle,
       );
+      leaveOverdueLineOn(Number(customer.lastInsertRowid));
       const placedPlans = new Set([`${main.planId}:${main.cycle}`]);
       for (const extra of preparedPlans.slice(1)) {
         const key = `${extra.planId}:${extra.cycle}`;
@@ -2885,7 +2970,7 @@ export async function importPayments(formData: FormData) {
       const { kind, lineItems } = applyPayment(current, amount);
       const periodStart = current.renew_date > paidOn ? paidOn : current.renew_date;
       const periodEnd = kind === "full" ? renewalAfterPayment(current.renew_date, current.promise_on, paidOn, current.bill_cycle) : current.renew_date;
-      run(
+      const inserted = run(
         `INSERT INTO payments
           (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2901,7 +2986,7 @@ export async function importPayments(formData: FormData) {
         lineItems,
       );
       if (kind === "full") {
-        closeBill(current, paidOn, periodEnd);
+        closeBill(current, paidOn, periodEnd, Number(inserted.lastInsertRowid));
         if (current.status !== "active") turnedOn.push(customerId);
       }
       if (transactionId) seenRefs.add(refKey);
@@ -3413,6 +3498,37 @@ export async function inviteStaff(formData: FormData) {
       ? `${name} was added. A link to set a password was sent to ${email}. It works for 3 days.${overNote}`
       : `${name} was added, but the email could not be sent. Use "Send password link" on the list to try again.${overNote}`,
   });
+}
+
+/**
+ * Closes a staff login at once and frees its email. The row stays without a desk, so their name is still on
+ * old complaints and support messages. Provider 0 is no desk, and a blank one would be adopted by a migration.
+ */
+export async function removeStaff(formData: FormData) {
+  const session = await requireRole("admin");
+  if (!session.isOwner) go("/provider/team", { error: "Only the desk owner can remove staff." });
+  const person = one<{ id: number; name: string; email: string; is_owner: number }>(
+    "SELECT id, name, email, is_owner FROM users WHERE id = ? AND provider_id = ? AND role = 'admin'",
+    Number(formData.get("staff_id")),
+    session.providerId,
+  );
+  if (!person || person.is_owner) go("/provider/team", { error: "That staff login was not found." });
+  const db = getDb();
+  let moved = 0;
+  db.exec("BEGIN");
+  try {
+    savePassword(person.id, "desk", crypto.randomBytes(24).toString("hex"));
+    run("UPDATE users SET provider_id = 0, mobile = '', email = ? WHERE id = ?", `removed-${person.id}@staff.invalid`, person.id);
+    moved = Number(run("UPDATE complaints SET assignee_id = ? WHERE assignee_id = ? AND status IN ('open', 'in_progress')", session.uid, person.id).changes);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  syncDeskOverflow(session.providerId);
+  refresh();
+  const complaints = moved > 0 ? ` ${moved} open complaint${moved === 1 ? " is" : "s are"} now assigned to you.` : "";
+  go("/provider/team", { notice: `${person.name} was removed and is signed out everywhere.${complaints}` });
 }
 
 export async function reissueStaffPassword(formData: FormData) {
@@ -4265,9 +4381,10 @@ export async function changeDeskPassword(formData: FormData) {
   }
   if (nextPassword.length < 6) go("/provider/settings", { error: "Use at least 6 characters for the new password." });
   if (nextPassword !== confirm) go("/provider/settings", { error: "The new password and confirmation do not match." });
-  run("UPDATE users SET password_hash = ?, login_password = '' WHERE id = ?", hashPassword(nextPassword), session.uid);
+  savePassword(session.uid, "desk", nextPassword);
+  await setSession(session.uid);
   refresh();
-  go("/provider/settings", { notice: "Password updated." });
+  go("/provider/settings", { notice: "Password updated. Other devices are signed out." });
 }
 
 export async function saveOperatorSettings(formData: FormData) {
@@ -4292,9 +4409,10 @@ export async function changeOperatorPassword(formData: FormData) {
   }
   if (nextPassword.length < 6) go("/zignal/settings", { error: "Use at least 6 characters for the new password." });
   if (nextPassword !== confirm) go("/zignal/settings", { error: "The new password and confirmation do not match." });
-  run("UPDATE platform_admins SET password_hash = ? WHERE id = ?", hashPassword(nextPassword), session.uid);
+  savePassword(session.uid, "operator", nextPassword);
+  await setSession(session.uid, "operator");
   refresh();
-  go("/zignal/settings", { notice: "Password updated." });
+  go("/zignal/settings", { notice: "Password updated. Other devices are signed out." });
 }
 
 const OFFERS_PER_DAY = 3;

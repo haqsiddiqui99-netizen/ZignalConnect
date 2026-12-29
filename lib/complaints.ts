@@ -1,3 +1,5 @@
+import { stampMillis } from "@/lib/format";
+
 export const COMPLAINT_STATUSES = [
   { value: "open", label: "Open" },
   { value: "in_progress", label: "In-progress" },
@@ -36,13 +38,6 @@ export function slaHoursFor(category: string) {
   if (category === "drops") return 8;
   if (category === "slow") return 24;
   return 48;
-}
-
-function stampMillis(stamp: string) {
-  const [date, time = "00:00"] = stamp.split(" ");
-  const [year, month, day] = date.split("-").map(Number);
-  const [hour, minute] = time.split(":").map(Number);
-  return new Date(year, month - 1, day, hour || 0, minute || 0).getTime();
 }
 
 export function slaLabel(createdAt: string, resolvedAt: string, hours: number, now = Date.now()) {

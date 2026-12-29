@@ -104,21 +104,36 @@ export function billingSnapshot(customerId: number): BillingSnapshot {
   return lines;
 }
 
+function keepChange(customerId: number, by: string, item: string, name: string, action: BillingChange["action"], fields: FieldChange[]) {
+  run(
+    "INSERT INTO billing_changes (customer_id, created_at, changed_by, item, name, action, fields) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    customerId,
+    nowStamp(),
+    by,
+    item,
+    name,
+    action,
+    JSON.stringify(fields),
+  );
+}
+
+/** Keeps a line that was turned off for an unpaid bill. */
+export function recordLineCut(person: { id: number; plan_name: string; renew_date: string }, why: string) {
+  keepChange(person.id, "Automatic", "Line status", person.plan_name, "changed", [
+    { field: "Status", from: "Active", to: "Disconnect" },
+    { field: "Reason", from: `Bill due ${dateText(person.renew_date)}`, to: why },
+  ]);
+}
+
+const PAYMENT_ITEM = "Payment";
+
+export function recordPaymentChange(customerId: number, by: string, reference: string, action: "changed" | "removed", fields: FieldChange[]) {
+  keepChange(customerId, by, PAYMENT_ITEM, reference, action, fields);
+}
+
 /** Compares with an earlier snapshot and keeps one row for each item that is different. Saving without a change keeps nothing. */
 export function recordBillingChanges(customerId: number, before: BillingSnapshot, by: string) {
   const after = billingSnapshot(customerId);
-  const at = nowStamp();
-  const keep = (line: Line, action: BillingChange["action"], fields: FieldChange[]) =>
-    run(
-      "INSERT INTO billing_changes (customer_id, created_at, changed_by, item, name, action, fields) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      customerId,
-      at,
-      by,
-      line.item,
-      line.name,
-      action,
-      JSON.stringify(fields),
-    );
   let kept = 0;
   for (const key of new Set([...before.keys(), ...after.keys()])) {
     const old = before.get(key);
@@ -127,7 +142,8 @@ export function recordBillingChanges(customerId: number, before: BillingSnapshot
       .map((field) => ({ field, from: old?.fields[field] ?? "", to: now?.fields[field] ?? "" }))
       .filter((change) => change.from !== change.to);
     if (fields.length === 0) continue;
-    keep((now ?? old)!, !old ? "added" : !now ? "removed" : "changed", fields);
+    const line = (now ?? old)!;
+    keepChange(customerId, by, line.item, line.name, !old ? "added" : !now ? "removed" : "changed", fields);
     kept += 1;
   }
   return kept;
@@ -158,11 +174,13 @@ export function subscribersOnPlan(planId: number) {
   ).map((row) => row.id);
 }
 
-/** Newest first. */
-export function listBillingChanges(customerId: number, limit: number): BillingChange[] {
+/** Newest first. Changes to payments are listed apart from changes to the bill. */
+export function listBillingChanges(customerId: number, limit: number, about: "bill" | "payments" = "bill"): BillingChange[] {
   return many<Omit<BillingChange, "fields"> & { fields: string }>(
-    "SELECT id, created_at, changed_by, item, name, action, fields FROM billing_changes WHERE customer_id = ? ORDER BY id DESC LIMIT ?",
+    `SELECT id, created_at, changed_by, item, name, action, fields FROM billing_changes
+     WHERE customer_id = ? AND item ${about === "payments" ? "=" : "<>"} ? ORDER BY id DESC LIMIT ?`,
     customerId,
+    PAYMENT_ITEM,
     limit,
   ).map((row) => ({ ...row, fields: JSON.parse(row.fields) as FieldChange[] }));
 }

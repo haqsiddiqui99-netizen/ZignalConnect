@@ -4,7 +4,7 @@ import { many, one, run } from "@/lib/db";
 import { BILL_TERMS, CATALOG, allows, isBillTerm, isProductPlan, termQuote, type BillTerm, type ProductPlan } from "@/lib/entitlements";
 import { addDays, addMonths, daysUntil, formatDate, formatInr, formatSpeed, isDate, nowStamp, todayISO } from "@/lib/format";
 import { mailConfigured, renewalMail, sendMail, sendMailBatch, type MailJob } from "@/lib/mail";
-import { settleExpiredDeskPromises, settleExpiredPromises } from "@/lib/promise-pay";
+import { cutUnpaidLines, settleExpiredDeskPromises, settleExpiredPromises } from "@/lib/promise-pay";
 import { deskMailSettings, getPlatformProfile, getProvider, getSubscriber } from "@/lib/queries";
 import { gstAdded } from "@/lib/tax";
 import { issueWhatsAppReminders } from "@/lib/whatsapp-reminders";
@@ -277,6 +277,7 @@ export async function runMorningReminders() {
   purgeUnconfirmedDesks();
   await settleExpiredPromises();
   settleExpiredDeskPromises();
+  const lines = await cutUnpaidLines();
   const providers = many<{ id: number; name: string; whatsapp_auto: number; product_plan: ProductPlan; closed_at: string }>(
     "SELECT id, name, whatsapp_auto, product_plan, closed_at FROM providers",
   );
@@ -294,5 +295,5 @@ export async function runMorningReminders() {
     whatsapp.failed += messages.failed;
     whatsapp.detail ||= messages.detail;
   }
-  return { emailed, failed, whatsapp };
+  return { emailed, failed, whatsapp, lines };
 }

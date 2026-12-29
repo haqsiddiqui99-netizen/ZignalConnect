@@ -5,6 +5,7 @@ import {
   deleteCustomerDiscount,
   disconnectExtraPlan,
   cancelPromise,
+  cancelRecordedPayment,
   closeCoveredBill,
   recordPayment,
   saveCustomerCharge,
@@ -19,7 +20,7 @@ import { billClock, extraPlanAmount, extraPlanSettlement, invoiceFor, linePeriod
 import { formatDate, formatInr, formatStamp, isDate, todayISO } from "@/lib/format";
 import { closedInvoiceView, type InvoiceTotals } from "@/lib/tax";
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
-import type { CustomerCharge, CustomerDiscount, CustomerExtraPlan, Payment, Subscriber } from "@/lib/queries";
+import type { CancelledPayment, CustomerCharge, CustomerDiscount, CustomerExtraPlan, Payment, Subscriber } from "@/lib/queries";
 import { KeepForm } from "@/components/keep-form";
 import { PlanTerm } from "@/components/plan-term";
 import { SubmitButton } from "@/components/submit-button";
@@ -280,6 +281,8 @@ export function SubscriberBilling({
   discounts,
   extraPlans,
   payments,
+  cancelled,
+  isOwner,
   partPaid,
   line,
   part = "invoice",
@@ -293,6 +296,8 @@ export function SubscriberBilling({
   discounts: CustomerDiscount[];
   extraPlans: CustomerExtraPlan[];
   payments: Payment[];
+  cancelled: CancelledPayment[];
+  isOwner: boolean;
   partPaid: number;
   line: string;
   part?: "invoice" | "payment" | "plans";
@@ -769,7 +774,9 @@ export function SubscriberBilling({
       <article className="card">
         <h2>Payments</h2>
         <p className="fine">
-          A payment is the billed invoice. Editing the amount, method, or note updates the receipt and leaves the renewal date where it is.
+          A payment is the billed invoice. {isOwner
+            ? "Editing the amount, method, or note updates the receipt and leaves the renewal date where it is. Cancelling takes the payment back and opens its bill again."
+            : "Only the desk owner can edit or cancel a payment."}
         </p>
         {payments.length === 0 ? (
           <p>No payments on this line yet.</p>
@@ -803,7 +810,12 @@ export function SubscriberBilling({
                       <Link href={`/provider/receipt/income/${payment.id}`}>Receipt</Link>
                     </td>
                     <td>
-                      <LineLinks href={`${base}&line=payment-${payment.id}`} editing={line === `payment-${payment.id}`} />
+                      {isOwner ? (
+                        <div className="demo-row">
+                          <LineLinks href={`${base}&line=payment-${payment.id}`} editing={line === `payment-${payment.id}`} />
+                          {line === `cancel-${payment.id}` ? null : <Link href={`${base}&line=cancel-${payment.id}`}>Cancel payment</Link>}
+                        </div>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -812,7 +824,29 @@ export function SubscriberBilling({
           </div>
         )}
         {payments.map((payment) =>
-          line === `payment-${payment.id}` ? (
+          isOwner && line === `cancel-${payment.id}` ? (
+            <KeepForm key={`cancel-${payment.id}`} action={cancelRecordedPayment} className="disconnect-panel stack" style={{ marginTop: 16 }}>
+              <input type="hidden" name="customer_id" value={person.id} />
+              <input type="hidden" name="payment_id" value={payment.id} />
+              <h3>Cancel {formatInr(payment.amount)} from {formatStamp(payment.paid_at)}</h3>
+              <p className="fine">
+                {payment.kind === "partial"
+                  ? "This part payment stops counting toward the open bill."
+                  : "The bill this payment closed opens again, and the renewal date goes back."}{" "}
+                The receipt stays on file, marked Cancelled. No money is returned, so give any refund yourself.
+              </p>
+              <label className="field">
+                <span>Reason</span>
+                <input name="reason" required minLength={3} maxLength={200} placeholder="Entered twice, cheque bounced" />
+              </label>
+              <div className="form-actions">
+                <SubmitButton pendingLabel="Cancelling…">Cancel this payment</SubmitButton>
+                <Link className="btn" href={base}>
+                  Keep it
+                </Link>
+              </div>
+            </KeepForm>
+          ) : isOwner && line === `payment-${payment.id}` ? (
             <KeepForm key={payment.id} action={updatePaymentDetails} className="stack" style={{ marginTop: 16 }}>
               <input type="hidden" name="customer_id" value={person.id} />
               <input type="hidden" name="payment_id" value={payment.id} />
@@ -829,6 +863,7 @@ export function SubscriberBilling({
                     <option>Net banking</option>
                     <option>Cash</option>
                 <option>Internet</option>
+                    {["UPI", "Card", "Net banking", "Cash", "Internet"].includes(payment.method) ? null : <option>{payment.method}</option>}
                   </select>
                 </label>
               </div>
@@ -840,6 +875,24 @@ export function SubscriberBilling({
             </KeepForm>
           ) : null,
         )}
+        {cancelled.length > 0 ? (
+          <>
+            <h3 style={{ marginTop: 18 }}>Cancelled payments</h3>
+            <div className="list">
+              {cancelled.map((payment) => (
+                <div className="reminder" key={payment.id}>
+                  <strong>
+                    {formatInr(payment.amount)} · {payment.method} · {payment.reference}
+                  </strong>
+                  <span className="fine">
+                    Paid {formatStamp(payment.paid_at)}. Cancelled {formatStamp(payment.cancelled_at)} by {payment.cancelled_by}: {payment.reason}
+                  </span>{" "}
+                  <Link href={`/provider/receipt/income/${payment.id}`}>Receipt</Link>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : null}
       </article>
       ) : null}
     </div>

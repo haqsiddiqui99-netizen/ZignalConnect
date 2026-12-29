@@ -64,7 +64,7 @@ function AccountBoard({
         <div className="policy-row">
           <div>
             <strong>Disconnect on non-pay</strong>
-            <small>Kept with this account when a renewal stays unpaid.</small>
+            <small>Turns the line off the morning after an unpaid renewal date. A promise to pay moves that day.</small>
           </div>
           <Choice name="disconnect_unpaid" yes="yes" no="no" on={cut} />
         </div>

@@ -11,7 +11,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 14;
+const SCHEMA = 15;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -70,6 +70,15 @@ export function getDb() {
   const operatorColumns = columnNames(globalForDb.lumenDb, "platform_admins");
   if (!operatorColumns.has("theme")) {
     globalForDb.lumenDb.exec("ALTER TABLE platform_admins ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'");
+  }
+  // The authenticator app: its sealed secret, one still being set up, the last code used, and the recovery codes used.
+  for (const [name, definition] of [
+    ["totp_secret", "TEXT NOT NULL DEFAULT ''"],
+    ["totp_pending", "TEXT NOT NULL DEFAULT ''"],
+    ["totp_step", "INTEGER NOT NULL DEFAULT 0"],
+    ["totp_used", "TEXT NOT NULL DEFAULT ''"],
+  ]) {
+    if (!operatorColumns.has(name)) globalForDb.lumenDb.exec(`ALTER TABLE platform_admins ADD COLUMN ${name} ${definition}`);
   }
   globalForDb.lumenDb.exec(`
     CREATE TABLE IF NOT EXISTS platform_fee_months (
@@ -496,6 +505,25 @@ function ensureReceiptSchema(db: DatabaseSync) {
   if (paymentColumns.size > 0 && !paymentColumns.has("line_items")) {
     db.exec("ALTER TABLE payments ADD COLUMN line_items TEXT NOT NULL DEFAULT ''");
   }
+  // What a full payment moved on, so cancelling it can put the bill back.
+  if (paymentColumns.size > 0 && !paymentColumns.has("undo")) {
+    db.exec("ALTER TABLE payments ADD COLUMN undo TEXT NOT NULL DEFAULT ''");
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cancelled_payments (
+      id INTEGER PRIMARY KEY,
+      customer_id INTEGER NOT NULL,
+      amount INTEGER NOT NULL,
+      method TEXT NOT NULL,
+      reference TEXT NOT NULL,
+      paid_at TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      cancelled_at TEXT NOT NULL,
+      cancelled_by TEXT NOT NULL,
+      receipt TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_cancelled_payments_customer ON cancelled_payments(customer_id);
+  `);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS customer_charges (
@@ -910,13 +938,7 @@ function ensureComplaintOutcomes(db: DatabaseSync) {
 }
 
 function hoursAgo(hours: number) {
-  const date = new Date(Date.now() - hours * 60 * 60 * 1000);
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  return `${y}-${m}-${d} ${hh}:${mm}`;
+  return nowStamp(Date.now() - hours * 60 * 60 * 1000);
 }
 
 function seedDemoComplaints(db: DatabaseSync) {
@@ -1182,6 +1204,12 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
   ];
   for (const [name, definition] of adds) {
     if (!columns.has(name)) db.exec(`ALTER TABLE customers ADD COLUMN ${name} ${definition}`);
+  }
+  // The renewal date of the bill that "Disconnect on non-pay" is finished with. Bills already overdue when the
+  // automatic cut arrived count as finished, so the first run does not turn off many lines at once.
+  if (!columns.has("cut_for")) {
+    db.exec("ALTER TABLE customers ADD COLUMN cut_for TEXT NOT NULL DEFAULT ''");
+    db.prepare("UPDATE customers SET cut_for = renew_date WHERE renew_date < ?").run(todayISO());
   }
   backfillUserCodes(db);
   if (!columnNames(db, "plans").has("listed")) {

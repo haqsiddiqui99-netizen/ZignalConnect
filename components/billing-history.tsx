@@ -5,11 +5,11 @@ import type { BillingChange } from "@/lib/billing-history";
 const ACTION = { added: "Added", changed: "Changed", removed: "Removed" };
 
 /** `more` is a link to the full list, given when older changes are not shown. */
-export function BillingHistory({ changes, more }: { changes: BillingChange[]; more: string }) {
+export function BillingHistory({ changes, more, about }: { changes: BillingChange[]; more: string; about: string }) {
   return (
     <article className="card">
       <h2>Change history</h2>
-      <p className="fine">Every change to this subscriber&apos;s plans, charges and discounts, newest first.</p>
+      <p className="fine">{about}, newest first.</p>
       {changes.length === 0 ? (
         <p>No changes recorded yet. Changes made from now on are listed here.</p>
       ) : (

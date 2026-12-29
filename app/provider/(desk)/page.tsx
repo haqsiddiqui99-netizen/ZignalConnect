@@ -2,7 +2,7 @@ import Link from "next/link";
 import { confirmUpiPayment, rejectUpiPayment } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
 import { BILL_TERMS, OVERAGE_RATE, isBillTerm, limitLabel, planForBook, termQuote, type BillTerm } from "@/lib/entitlements";
-import { formatDate, formatInr, formatSpeed, formatStamp } from "@/lib/format";
+import { formatDate, formatInr, formatSpeed, formatStamp, greeting } from "@/lib/format";
 import {
   dashboard,
   getPlatformProfile,
@@ -20,13 +20,6 @@ import { SubmitButton } from "@/components/submit-button";
 import { Banner, LineId, StatusPill } from "@/components/ui";
 
 export const metadata = { title: "Overview" };
-
-function greeting() {
-  const hour = new Date().getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 17) return "Good afternoon";
-  return "Good evening";
-}
 
 export default async function AdminHome({
   searchParams,

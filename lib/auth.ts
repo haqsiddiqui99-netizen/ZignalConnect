@@ -6,7 +6,8 @@ import { redirect } from "next/navigation";
 import { one, run } from "@/lib/db";
 import { isProductPlan, type ProductPlan } from "@/lib/entitlements";
 import { nowClock } from "@/lib/format";
-import { verifyPassword } from "@/lib/password";
+import { operatorCodeOn } from "@/lib/operator-code";
+import { hashPassword, verifyPassword } from "@/lib/password";
 
 export type DeskSession = {
   kind: "desk";
@@ -82,8 +83,26 @@ export function readOfferUnsubscribeToken(token: string) {
   return crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(expected)) ? id : 0;
 }
 
+/** Part of every session. It changes with the password, so a new password signs out every other device. */
+function passwordMark(passwordHash: string) {
+  return sign(`password:${passwordHash}`).slice(0, 22);
+}
+
+function storedHash(uid: number, kind: "desk" | "operator") {
+  return one<{ password_hash: string }>(`SELECT password_hash FROM ${kind === "operator" ? "platform_admins" : "users"} WHERE id = ?`, uid)?.password_hash ?? "";
+}
+
+/** Saves a new password. Every session ends, and so do reset links and sign-in codes made for the old one. */
+export function savePassword(uid: number, kind: "desk" | "operator", password: string) {
+  if (kind === "operator") run("UPDATE platform_admins SET password_hash = ? WHERE id = ?", hashPassword(password), uid);
+  else run("UPDATE users SET password_hash = ?, login_password = '' WHERE id = ?", hashPassword(password), uid);
+  run("DELETE FROM password_resets WHERE user_id = ? AND account_kind = ?", uid, kind);
+  run("DELETE FROM login_codes WHERE user_id = ? AND account_kind = ?", uid, kind);
+}
+
 export async function setSession(uid: number, kind: "desk" | "operator" = "desk") {
-  const body = Buffer.from(JSON.stringify({ uid, kind, exp: Date.now() + 1000 * 60 * 60 * 12 })).toString("base64url");
+  const mark = passwordMark(storedHash(uid, kind));
+  const body = Buffer.from(JSON.stringify({ uid, kind, mark, exp: Date.now() + 1000 * 60 * 60 * 12 })).toString("base64url");
   const jar = await cookies();
   jar.set("lumen_session", `${body}.${sign(body)}`, {
     httpOnly: true,
@@ -138,7 +157,19 @@ export async function clearLoginChallenge() {
   jar.delete(LOGIN_COOKIE);
 }
 
+/** Who is signed in. A Zignal admin who has not set up the sign-in code yet does not count. */
 export async function getSession(): Promise<Session | null> {
+  const session = await readSession();
+  return session?.kind === "operator" && !operatorCodeOn(session.uid) ? null : session;
+}
+
+/** Only for setting up the sign-in code. */
+export async function getOperatorBeforeCode() {
+  const session = await readSession();
+  return session?.kind === "operator" ? session : null;
+}
+
+async function readSession(): Promise<Session | null> {
   const jar = await cookies();
   const raw = jar.get("lumen_session")?.value;
   if (!raw) return null;
@@ -153,8 +184,10 @@ export async function getSession(): Promise<Session | null> {
       uid?: number;
       exp?: number;
       kind?: "desk" | "operator";
+      mark?: string;
     };
     if (!payload.uid || !payload.exp || payload.exp < Date.now()) return null;
+    if (payload.mark !== passwordMark(storedHash(payload.uid, payload.kind === "operator" ? "operator" : "desk"))) return null;
     if (payload.kind === "operator") {
       const operator = one<{ id: number; email: string; name: string; theme: string | null }>(
         "SELECT id, email, name, theme FROM platform_admins WHERE id = ?",

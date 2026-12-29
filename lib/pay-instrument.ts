@@ -1,3 +1,5 @@
+import { todayISO } from "@/lib/format";
+
 export const PREFERRED_BANKS = [
   "State Bank of India",
   "HDFC Bank",
@@ -82,11 +84,7 @@ function luhn(card: string) {
 function expiryValid(value: string) {
   const match = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(value);
   if (!match) return false;
-  const month = Number(match[1]);
-  const year = 2000 + Number(match[2]);
-  const now = new Date();
-  const end = new Date(year, month, 0, 23, 59, 59);
-  return end >= new Date(now.getFullYear(), now.getMonth(), 1);
+  return `20${match[2]}-${match[1]}` >= todayISO().slice(0, 7);
 }
 
 export function readGatewayPayment(formData: FormData): { ok: true; payment: GatewayPayment } | { ok: false; error: string } {

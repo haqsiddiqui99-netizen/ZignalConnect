@@ -108,7 +108,7 @@ export default async function OperatorHome() {
       <article className="card">
         <p>
           {desk.subscribers} subscribers across every desk. {desk.overdue} lines are past their renewal date. A past-due
-          line stays active until someone sets it to Paused, Disconnect, Collection, or Write off.
+          line stays active until the ISP turns it off, unless Disconnect on non-pay is on for that subscriber.
         </p>
         <p className="fine">
           {desk.plans.map((item) => `${item.label} ${item.providers}`).join(" · ")}. Fees are {formatInr(CATALOG.pro.price)}{" "}

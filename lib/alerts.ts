@@ -1,3 +1,4 @@
+import { nowStamp } from "@/lib/format";
 import { mailConfigured, sendMail } from "@/lib/mail";
 
 /**
@@ -63,7 +64,7 @@ export async function reportError(where: string, error: unknown, options?: { coo
     `Where: ${where}`,
     `What: ${message}`,
     ...(options?.detail ? [`More: ${options.detail}`] : []),
-    `When: ${new Date(now).toISOString()}`,
+    `When: ${nowStamp(now)} India time`,
     "",
     stack.split("\n").slice(0, 8).join("\n"),
     "",

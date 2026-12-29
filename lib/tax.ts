@@ -105,7 +105,7 @@ export function inrWords(amount: number) {
   return `Rupees ${text.charAt(0).toUpperCase()}${text.slice(1)} only`;
 }
 
-function paise(amount: number) {
+export function paise(amount: number) {
   return Math.round((amount + Number.EPSILON) * 100) / 100;
 }
 
@@ -150,8 +150,8 @@ export function addGstLines(base: number, label: string) {
   return priceAndTax(base, false, 18, label).taxLines;
 }
 
-/** A line of a bill. A tax line also keeps its rate and what it was worked out on, so a closed invoice shows the same tax. */
-export type BillLine = { description: string; amount: number; gst?: { rate: number; taxable: number } };
+/** A line of a bill. A tax line also keeps its rate and what it was worked out on, so a closed invoice shows the same tax. A part payment keeps the tax inside it in `taxes`. */
+export type BillLine = { description: string; amount: number; gst?: { rate: number; taxable: number }; taxes?: InvoiceTotals["taxes"] };
 
 export type InvoiceTotals = {
   subtotal: number;

@@ -2,7 +2,7 @@ import { many, one, run } from "@/lib/db";
 import { CATALOG, isProductPlan } from "@/lib/entitlements";
 import { formatDate, formatInr, formatStamp, nowStamp, todayISO } from "@/lib/format";
 import { getPlatformProfile, getProvider, getUsage, trialStatus } from "@/lib/queries";
-import { RECEIVED_EARLIER, closedInvoiceView, gstAdded, gstIncluded, gstMode, type BillLine } from "@/lib/tax";
+import { RECEIVED_EARLIER, closedInvoiceView, gstAdded, gstIncluded, gstMode, paise, type BillLine } from "@/lib/tax";
 import type { ReceiptDoc } from "@/components/receipt-sheet";
 
 export type DeskCharge = {
@@ -112,9 +112,19 @@ function keptTax(row: IncomeRow, stored: BillLine[], received: number) {
   return { taxes, taxable: round(row.amount - taxes.reduce((sum, tax) => sum + tax.cgst + tax.sgst, 0)) };
 }
 
+/** The tax in a part payment, as it was worked out on the open bill. The amount may have been corrected since. */
+function partTax(row: IncomeRow, part: BillLine | undefined) {
+  if (row.kind !== "partial" || !part?.taxes) return null;
+  const share = row.amount / part.amount;
+  const taxes = part.taxes.map((tax) => ({ rate: tax.rate, cgst: paise(tax.cgst * share), sgst: paise(tax.sgst * share) }));
+  return { taxes, taxable: paise(row.amount - taxes.reduce((sum, tax) => sum + tax.cgst + tax.sgst, 0)) };
+}
+
 function buildIncome(row: IncomeRow): ReceiptDoc {
   const partial = row.kind === "partial" ? "Partial payment toward " : "";
-  const stored = storedLines(row);
+  const kept = storedLines(row);
+  const part = partTax(row, kept[0]);
+  const stored = row.kind === "partial" ? [] : kept;
   const received = -stored.filter((line) => line.description === RECEIVED_EARLIER).reduce((sum, line) => sum + line.amount, 0);
   const lines =
     received > 0
@@ -125,7 +135,7 @@ function buildIncome(row: IncomeRow): ReceiptDoc {
           {
             description: `${partial}${row.plan_name}, ${formatDate(row.period_start)} to ${formatDate(row.period_end)}`,
             sac: "998422",
-            amount: row.amount,
+            amount: part ? part.taxable : row.amount,
           },
         ];
   const seller: Party = {
@@ -156,12 +166,25 @@ function buildIncome(row: IncomeRow): ReceiptDoc {
     igst: 0,
     total: row.amount,
     gstMode: "none",
-    ...keptTax(row, stored, received),
+    ...(part ?? keptTax(row, stored, received)),
     method: row.method,
     reference: row.reference,
     period: `${formatDate(row.period_start)} to ${formatDate(row.period_end)}`,
     note: row.note,
   };
+}
+
+/** The receipt of a cancelled payment, as it was printed, with its status changed. */
+function cancelledDocument(paymentId: number, viewer: { role: "admin" | "customer"; providerId: number; uid: number }) {
+  const row = one<{ receipt: string; user_id: number; provider_id: number }>(
+    `SELECT x.receipt, u.id AS user_id, u.provider_id
+     FROM cancelled_payments x JOIN customers c ON c.id = x.customer_id JOIN users u ON u.id = c.user_id
+     WHERE x.id = ?`,
+    paymentId,
+  );
+  if (!row) return null;
+  const allowed = viewer.role === "admin" ? viewer.providerId === row.provider_id : viewer.uid === row.user_id;
+  return allowed ? (JSON.parse(row.receipt) as ReceiptDoc) : null;
 }
 
 export function incomeDocument(paymentId: number, viewer: { role: "admin" | "customer"; providerId: number; uid: number }) {
@@ -179,7 +202,7 @@ export function incomeDocument(paymentId: number, viewer: { role: "admin" | "cus
      WHERE pay.id = ?`,
     paymentId,
   );
-  if (!row) return null;
+  if (!row) return cancelledDocument(paymentId, viewer);
   const allowed = viewer.role === "admin" ? viewer.providerId === row.provider_id : viewer.uid === row.user_id;
   if (!allowed) return null;
   if (row.receipt_snapshot) {

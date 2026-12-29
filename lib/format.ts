@@ -5,23 +5,37 @@ export function formatISO(date: Date) {
   return `${y}-${m}-${d}`;
 }
 
-export function todayISO() {
-  return formatISO(new Date());
+/** The date and time in India, whatever clock the server or the browser runs on. India has no daylight saving. */
+export function indiaTime(at = Date.now()) {
+  const [date, clock] = new Date(at + 5.5 * 60 * 60 * 1000).toISOString().split("T");
+  return { date, clock: clock.slice(0, 8), hour: Number(clock.slice(0, 2)) };
 }
 
-export function nowStamp() {
-  const date = new Date();
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  return `${formatISO(date)} ${hh}:${mm}`;
+/** The moment a stored "2026-01-31 18:05" stands for. */
+export function stampMillis(stamp: string) {
+  const [date, time = "00:00"] = stamp.split(" ");
+  return Date.parse(`${date}T${time.slice(0, 5)}:00+05:30`);
+}
+
+export function todayISO() {
+  return indiaTime().date;
+}
+
+export function nowStamp(at = Date.now()) {
+  const { date, clock } = indiaTime(at);
+  return `${date} ${clock.slice(0, 5)}`;
 }
 
 export function nowClock() {
-  const date = new Date();
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mi = String(date.getMinutes()).padStart(2, "0");
-  const ss = String(date.getSeconds()).padStart(2, "0");
-  return `${formatISO(date)} ${hh}:${mi}:${ss}`;
+  const { date, clock } = indiaTime();
+  return `${date} ${clock}`;
+}
+
+export function greeting() {
+  const { hour } = indiaTime();
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
 }
 
 export function addDays(iso: string, days: number) {
@@ -40,11 +54,7 @@ export function addMonths(iso: string, months: number) {
 }
 
 export function daysUntil(iso: string) {
-  const [y, m, d] = iso.split("-").map(Number);
-  const target = new Date(y, m - 1, d).getTime();
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  return Math.round((target - today) / 86_400_000);
+  return Math.round((Date.parse(iso) - Date.parse(todayISO())) / 86_400_000);
 }
 
 export function dueLabel(iso: string) {

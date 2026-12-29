@@ -112,11 +112,13 @@ export default async function LoginPage({
         </div>
         <div className="panel-card">
           <h2>Sign in</h2>
-          <Banner error={error} notice={notice === "sent" ? "A new code is on its way." : undefined} />
+          <Banner error={error} notice={notice === "sent" ? "A new code is on its way." : notice === "password" ? "Password updated. Sign in with the new one." : undefined} />
           {pending ? (
             <>
               <p className="fine" style={{ marginTop: 16 }}>
-                Enter the 6-digit code sent {pending.channel === "whatsapp" ? "on WhatsApp to" : "to"} {pending.where}. It works for 10 minutes.
+                {pending.channel === "app"
+                  ? "Enter the 6-digit code from your authenticator app. If you lost your phone, enter one of your recovery codes."
+                  : `Enter the 6-digit code sent ${pending.channel === "whatsapp" ? "on WhatsApp to" : "to"} ${pending.where}. It works for 10 minutes.`}
               </p>
               <form action={confirmLogin} className="stack" style={{ marginTop: 16 }}>
                 <label className="field">
@@ -125,18 +127,17 @@ export default async function LoginPage({
                   </span>
                   <input
                     name="code"
-                    inputMode="numeric"
                     autoComplete="one-time-code"
                     required
                     minLength={6}
-                    maxLength={6}
-                    pattern="[0-9]{6}"
-                    title="6-digit sign-in code"
+                    {...(pending.channel === "app"
+                      ? { maxLength: 12 }
+                      : { inputMode: "numeric" as const, maxLength: 6, pattern: "[0-9]{6}", title: "6-digit sign-in code" })}
                   />
                 </label>
                 <SubmitButton>Continue</SubmitButton>
               </form>
-              <LoginCodeResend sentAt={pending.sentAt} waitMs={LOGIN_CODE_RESEND_MS} />
+              {pending.channel === "app" ? null : <LoginCodeResend sentAt={pending.sentAt} waitMs={LOGIN_CODE_RESEND_MS} />}
               <form action={cancelLogin}>
                 <p className="fine" style={{ marginTop: 14 }}>
                   <button className="linkish" type="submit">
