@@ -1,4 +1,4 @@
-import { OPEN_PART_PAYMENT } from "@/lib/balance";
+import { MONEY, OPEN_MONEY } from "@/lib/balance";
 import { many } from "@/lib/db";
 import type { CustomerCharge, CustomerDiscount, CustomerExtraPlan } from "@/lib/queries";
 
@@ -30,9 +30,9 @@ export function billParts(scope: string, params: (string | number)[]) {
     ),
     partPaid: new Map(
       many<{ id: number; n: number }>(
-        `SELECT pay.customer_id AS id, SUM(pay.amount) AS n
+        `SELECT pay.customer_id AS id, SUM(${MONEY}) AS n
          FROM payments pay
-         WHERE ${OPEN_PART_PAYMENT} AND pay.customer_id ${scope}
+         WHERE ${OPEN_MONEY} AND pay.customer_id ${scope}
          GROUP BY pay.customer_id`,
         ...params,
       ).map((row) => [row.id, row.n]),

@@ -94,7 +94,7 @@ export default async function PayPage({
           </p>
           {bill.partPaid > 0 ? (
             <p className="pay-sub">
-              {formatInr(bill.partPaid)} of {formatInr(due)} already received
+              {bill.ahead > 0 ? `${formatInr(bill.partPaid)} paid in advance. This bill is ${formatInr(due)}, so ${formatInr(bill.ahead)} stays for later bills` : `${formatInr(bill.partPaid)} of ${formatInr(due)} already received`}
             </p>
           ) : null}
           {off > 0 && promo ? (
@@ -181,7 +181,7 @@ export default async function PayPage({
           {bill.covered ? (
             <section className="pay-way">
               <h2>Nothing left to pay</h2>
-              <p className="pay-note">Your payments cover this bill. {session.brandName} will close it and move the renewal.</p>
+              <p className="pay-note">Your payments cover this bill. {person.status === "active" ? `It renews by itself on ${formatDate(person.renew_date)}.` : `${session.brandName} will close it and move the renewal.`}</p>
             </section>
           ) : (
           <section className="pay-way">

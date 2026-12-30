@@ -28,13 +28,13 @@ function person({ cycle, amount, installed, renews, account = cycle }) {
   const pay = (on) => {
     const current = now();
     const { due } = openBill(current);
-    const { kind, lineItems } = applyPayment(current, due);
+    const { kind, lineItems, advance } = applyPayment(current, due);
     const end = renewalAfterPayment(current.renew_date, current.promise_on, on, current.bill_cycle);
     const saved = run(
       "INSERT INTO payments (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items) VALUES (?, ?, 'Cash', ?, ?, ?, ?, '', ?, ?)",
       id, due, `T${id}-${on}`, `${on} 10:00`, on, end, kind, lineItems,
     );
-    closeBill(current, on, end, Number(saved.lastInsertRowid));
+    closeBill(current, on, end, Number(saved.lastInsertRowid), advance);
     return due;
   };
   return {

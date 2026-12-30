@@ -77,14 +77,14 @@ const state = () => ({
 });
 const pay = (amount) => {
   const who = person();
-  const { kind, lineItems } = applyPayment(who, amount);
+  const { kind, lineItems, advance } = applyPayment(who, amount);
   const end = kind === "full" ? renewalAfterPayment(who.renew_date, who.promise_on, today, who.bill_cycle) : who.renew_date;
   const saved = run(
     "INSERT INTO payments (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items) VALUES (?, ?, 'Cash', ?, ?, ?, ?, '', ?, ?)",
     id, amount, `R${amount}`, nowStamp(), today, end, kind, lineItems,
   );
   const paymentId = Number(saved.lastInsertRowid);
-  if (kind === "full") closeBill(who, today, end, paymentId);
+  if (kind === "full") closeBill(who, today, end, paymentId, advance);
   return paymentId;
 };
 const cancel = (paymentId) => cancelPayment(person(), desk, paymentId, "Entered twice", "Priya");

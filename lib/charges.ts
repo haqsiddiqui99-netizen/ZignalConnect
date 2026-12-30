@@ -269,7 +269,6 @@ export function subscriberBill(input: {
   discounts?: BillDiscount[];
   invoiceTaxIncluded: boolean;
   invoiceTaxPercent: number;
-  paid?: number;
 }) {
   const lines: BillLine[] = [];
   const discounts = liveDiscounts(input.discounts ?? []);
@@ -319,7 +318,6 @@ export function subscriberBill(input: {
   const due = subtotal + added.reduce((sum, item) => sum + item.tax, 0);
   const inclusive = subtotal - added.reduce((sum, item) => sum + item.taxable, 0);
   const tax = invoiceTotals(added, inclusive);
-  if (input.paid && input.paid > due) lines.push({ description: "Additional amount", amount: input.paid - due });
   // A one-time discount for a line that is not on this bill waits for the bill that has it.
   const usedDiscounts = discounts.flatMap((discount) => (discount.used && discount.id ? [discount.id] : []));
   return { lines, due, tax, usedDiscounts };
@@ -472,7 +470,7 @@ function periodName(name: string, cycle: string, periods: number) {
 export function invoiceFor(
   person: BillPerson,
   charges: Parameters<typeof subscriberBill>[0]["charges"],
-  extra?: { planLine?: string; paid?: number; discounts?: BillDiscount[]; extraPlans?: StoredExtraPlan[] },
+  extra?: { planLine?: string; discounts?: BillDiscount[]; extraPlans?: StoredExtraPlan[] },
 ) {
   const planAmount = person.plan_frequency === "once" && person.plan_billed ? 0 : mainPlanAmount(person);
   return subscriberBill({
@@ -509,7 +507,6 @@ export function invoiceFor(
     discounts: extra?.discounts,
     invoiceTaxIncluded: person.invoice_tax_included !== 0,
     invoiceTaxPercent: person.invoice_tax_percent,
-    paid: extra?.paid,
   });
 }
 

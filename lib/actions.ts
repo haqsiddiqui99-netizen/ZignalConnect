@@ -60,7 +60,7 @@ import {
   type BillClock,
   type BillCycle,
 } from "@/lib/bill-cycle";
-import { cleanGstin, gstAdded, gstMode, isGstin, isIndianState } from "@/lib/tax";
+import { ADVANCE_METHOD, cleanGstin, gstAdded, gstMode, isGstin, isIndianState } from "@/lib/tax";
 import { collectSubscriberPayment, markUpgradePaid, orderPayable, promoOff, type UpgradeOrder } from "@/lib/checkout";
 import { readGatewayPayment, savedPaymentLine } from "@/lib/pay-instrument";
 import { bookAgentCommission } from "@/lib/commission";
@@ -70,8 +70,9 @@ import { nextDeskFeeDate, postDeskWelcome, postOnboardingMessage, sendDeskNote }
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { billClock, blankChargeAmount, extraPlanSettlement, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { backUpNow } from "@/lib/backup";
-import { applyPayment, cancelPayment, closeBill, openBill, withReceived } from "@/lib/balance";
+import { applyPayment, cancelPayment, closeBill, correctedAdvance, openBill, withReceived } from "@/lib/balance";
 import { doublePayment } from "@/lib/double-payment";
+import { closeCovered } from "@/lib/advance";
 import { claimCheck, settleClaim } from "@/lib/upi-claim";
 import { billingSnapshot, recordBillingChanges, recordPaymentChange, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
 import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
@@ -975,13 +976,18 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
   if (!methods.includes(method)) go(`/provider/subscriber/${id}`, { tab: "billing", error: "Choose a payment method." });
   if (note.length > 200) go(`/provider/subscriber/${id}`, { tab: "billing", error: "Keep the payment note short." });
   const double = doublePayment(current, amount, readText(formData, "renew_date"));
-  if (double && readText(formData, "separate_payment") !== double.token) {
-    return { error: double.text, confirm: { name: "separate_payment", value: double.token, label: `Record ${formatInr(amount)} anyway` } };
+  // A typing mistake here would stop reminders for months, so extra money is checked before it is kept.
+  const { balance } = openBill(current);
+  const extra = Math.max(0, amount - balance);
+  const token = `${double?.token ?? ""}|${extra}`;
+  if ((double || extra > 0) && readText(formData, "separate_payment") !== token) {
+    const more = extra > 0 ? `${balance > 0 ? `The amount due is ${formatInr(balance)}. ${formatInr(extra)} is extra` : `Nothing is due now, so all of ${formatInr(amount)} is extra`} and will be kept for later bills.` : "";
+    return { error: [more, double ? double.text : "Nothing is saved yet. Check the amount."].filter(Boolean).join(" "), confirm: { name: "separate_payment", value: token, label: `Record ${formatInr(amount)} anyway` } };
   }
 
   const today = todayISO();
   const periodStart = current.renew_date > today ? today : current.renew_date;
-  const { kind, lineItems } = applyPayment(current, amount);
+  const { kind, lineItems, advance } = applyPayment(current, amount);
   const periodEnd = kind === "full" ? renewalAfterPayment(current.renew_date, current.promise_on, today, current.bill_cycle) : current.renew_date;
   const reference = makeRef();
 
@@ -1006,7 +1012,7 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
     );
     paymentId = Number(inserted.lastInsertRowid);
     if (kind === "full") {
-      closeBill(current, today, periodEnd, paymentId);
+      closeBill(current, today, periodEnd, paymentId, advance);
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -1027,44 +1033,21 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
 }
 
 /**
- * The part payments already add up to the bill, for example after a discount was added or a payment was corrected.
- * The last of them becomes the closing payment, so no extra money is recorded.
+ * Money received earlier already covers the bill: it was paid in advance, or a discount was added after part payments.
+ * On the due date this happens by itself. Here the desk does it sooner, or for a line that is off.
  */
 export async function closeCoveredBill(formData: FormData) {
   const session = await requireRole("admin");
   const id = Number(formData.get("customer_id"));
   const current = getSubscriber(id, session.providerId);
   if (!current) go("/provider/subscriber", { error: "That subscriber was not found." });
-  const open = openBill(current);
-  const last = one<{ id: number; amount: number; paid_at: string }>(
-    "SELECT id, amount, paid_at FROM payments WHERE customer_id = ? AND kind = 'partial' ORDER BY id DESC LIMIT 1",
-    id,
-  );
-  if (!open.covered || !last) go(`/provider/subscriber/${id}`, { tab: "invoice", error: "This bill still has a balance to pay." });
-  const extra = open.partPaid - open.due;
-  const lines = extra > 0 ? [...open.lines, { description: "Additional amount", amount: extra }] : open.lines;
-  const paidOn = last.paid_at.slice(0, 10);
-  const periodEnd = renewalAfterPayment(current.renew_date, current.promise_on, paidOn, current.bill_cycle);
-  const db = getDb();
-  db.exec("BEGIN");
-  try {
-    run(
-      "UPDATE payments SET kind = 'full', period_end = ?, line_items = ?, receipt_snapshot = '' WHERE id = ?",
-      periodEnd,
-      JSON.stringify(withReceived(lines, open.partPaid - last.amount)),
-      last.id,
-    );
-    closeBill(current, paidOn, periodEnd, last.id);
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  const closed = closeCovered(current, `Closed by ${session.name}`);
+  if (!closed) go(`/provider/subscriber/${id}`, { tab: "invoice", error: "This bill still has a balance to pay." });
   const line = current.status !== "active" ? await syncNetworkLine(session.providerId, current.line_name, true, { quietIfIdle: true }) : { detail: "" };
   refresh();
   go(`/provider/subscriber/${id}`, {
     tab: "invoice",
-    notice: `Bill closed. The next renewal is ${formatDate(periodEnd)}.${line.detail ? ` ${line.detail}` : ""}`,
+    notice: `Bill closed. The next renewal is ${formatDate(closed.periodEnd)}.${closed.advance > 0 ? ` ${formatInr(closed.advance)} is left for later bills.` : ""}${line.detail ? ` ${line.detail}` : ""}`,
   });
 }
 
@@ -1452,12 +1435,13 @@ export async function updatePaymentDetails(formData: FormData) {
   const methods = ["UPI", "Card", "Net banking", "Cash", "Internet"];
   const back = `payment-${paymentId}`;
   if (!session.isOwner) billingGo(current.id, { tab: "payment", error: "Only the desk owner can change a recorded payment." });
-  const payment = one<{ amount: number; method: string; note: string; reference: string }>(
-    "SELECT amount, method, note, reference FROM payments WHERE id = ? AND customer_id = ?",
+  const payment = one<{ id: number; amount: number; method: string; note: string; reference: string; kind: string; undo: string; advance: number; line_items: string }>(
+    "SELECT id, amount, method, note, reference, kind, undo, advance, line_items FROM payments WHERE id = ? AND customer_id = ?",
     paymentId,
     current.id,
   );
   if (!payment) billingGo(current.id, { tab: "payment", error: "That payment was not found on this account." });
+  if (payment.method === ADVANCE_METHOD) billingGo(current.id, { tab: "payment", error: "This bill was paid with money received earlier. Edit or cancel the payment that money came from." });
   if (!Number.isInteger(amount) || amount <= 0) billingGo(current.id, { tab: "payment", line: back, error: "Enter the payment in whole rupees." });
   if (!methods.includes(method) && method !== payment.method) billingGo(current.id, { tab: "payment", line: back, error: "Choose a payment method." });
   if (note.length > 200) billingGo(current.id, { tab: "payment", line: back, error: "Keep the payment note short." });
@@ -1467,10 +1451,21 @@ export async function updatePaymentDetails(formData: FormData) {
     { field: "Note", from: payment.note || "—", to: note || "—" },
   ].filter((change) => change.from !== change.to);
   if (fields.length === 0) billingGo(current.id, { tab: "payment", notice: "Nothing was changed on this payment." });
+  const corrected = correctedAdvance(current.id, payment, amount);
+  if (!corrected.ok) billingGo(current.id, { tab: "payment", line: back, error: corrected.error });
   const db = getDb();
   db.exec("BEGIN");
   try {
-    run("UPDATE payments SET amount = ?, method = ?, note = ?, receipt_snapshot = '' WHERE id = ? AND customer_id = ?", amount, method, note, paymentId, current.id);
+    run(
+      "UPDATE payments SET amount = ?, method = ?, note = ?, advance = ?, line_items = ?, receipt_snapshot = '' WHERE id = ? AND customer_id = ?",
+      amount,
+      method,
+      note,
+      corrected.advance,
+      corrected.lineItems,
+      paymentId,
+      current.id,
+    );
     recordPaymentChange(current.id, session.name, payment.reference, "changed", fields);
     db.exec("COMMIT");
   } catch (error) {
@@ -1478,7 +1473,7 @@ export async function updatePaymentDetails(formData: FormData) {
     throw error;
   }
   refresh();
-  billingGo(current.id, { tab: "payment", notice: "Payment updated. The renewal date is unchanged." });
+  billingGo(current.id, { tab: "payment", notice: `Payment updated. The renewal date is unchanged.${corrected.advance > 0 ? ` ${formatInr(corrected.advance)} is kept for later bills.` : ""}` });
 }
 
 export async function cancelRecordedPayment(formData: FormData) {
@@ -1836,7 +1831,7 @@ function settleSubscriberBill(
       input.lineItems,
     );
     paymentId = Number(inserted.lastInsertRowid);
-    closeBill(current, today, periodEnd, paymentId);
+    closeBill(current, today, periodEnd, paymentId, 0);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -1907,7 +1902,7 @@ export async function confirmUpiPayment(formData: FormData) {
       notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed as a part payment. ${formatInr(left)} is still due, so the renewal did not move.${cut}`,
     });
   }
-  const extra = gap < 0 ? ` It was ${formatInr(-gap)} more than the bill, which is written in the payment's note.` : "";
+  const extra = gap < 0 ? ` It was ${formatInr(-gap)} more than the bill, and that is kept for later bills.` : "";
   go("/provider", { notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed. The renewal moved and the receipt is issued.${extra}` });
 }
 
@@ -2964,7 +2959,7 @@ export async function importPayments(formData: FormData) {
         fail("That subscriber was not found.");
         continue;
       }
-      const { kind, lineItems } = applyPayment(current, amount);
+      const { kind, lineItems, advance } = applyPayment(current, amount);
       const periodStart = current.renew_date > paidOn ? paidOn : current.renew_date;
       const periodEnd = kind === "full" ? renewalAfterPayment(current.renew_date, current.promise_on, paidOn, current.bill_cycle) : current.renew_date;
       const inserted = run(
@@ -2983,7 +2978,7 @@ export async function importPayments(formData: FormData) {
         lineItems,
       );
       if (kind === "full") {
-        closeBill(current, paidOn, periodEnd, Number(inserted.lastInsertRowid));
+        closeBill(current, paidOn, periodEnd, Number(inserted.lastInsertRowid), advance);
         if (current.status !== "active") turnedOn.push(customerId);
       }
       if (transactionId) seenRefs.add(refKey);

@@ -23,7 +23,7 @@ const oldConfirm = (id, claimId, { undo = true, history = true } = {}) => {
   const claim = getUpiClaim(claimId, desk);
   const end = addDays(today, 30);
   const saved = Number(run("INSERT INTO payments (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items) VALUES (?, ?, 'UPI', ?, ?, ?, ?, '', 'full', ?)", id, claim.amount, claim.utr, nowStamp(), today, end, claim.line_items).lastInsertRowid);
-  closeBill(person(id), today, end, saved);
+  closeBill(person(id), today, end, saved, 0);
   run("UPDATE upi_claims SET status = 'confirmed', decided_at = ?, decided_by = 'Priya', payment_id = ? WHERE id = ?", nowStamp(), saved, claimId);
   if (!undo) run("UPDATE payments SET undo = '' WHERE id = ?", saved);
   if (!history) run("DELETE FROM billing_changes WHERE customer_id = ?", id);

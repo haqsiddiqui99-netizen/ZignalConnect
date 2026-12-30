@@ -527,6 +527,10 @@ function ensureReceiptSchema(db: DatabaseSync) {
   if (paymentColumns.size > 0 && !paymentColumns.has("undo")) {
     db.exec("ALTER TABLE payments ADD COLUMN undo TEXT NOT NULL DEFAULT ''");
   }
+  // Money left over once this payment closed its bill. It comes off the next one.
+  if (paymentColumns.size > 0 && !paymentColumns.has("advance")) {
+    db.exec("ALTER TABLE payments ADD COLUMN advance INTEGER NOT NULL DEFAULT 0");
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS cancelled_payments (
       id INTEGER PRIMARY KEY,

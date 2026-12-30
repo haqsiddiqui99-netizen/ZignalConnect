@@ -183,6 +183,12 @@ export function invoiceTotals(added: { rate: number; taxable: number; tax: numbe
 /** The line on a closing payment that takes off the part payments made before it. */
 export const RECEIVED_EARLIER = "Part payments received earlier";
 
+/** The line for money above the bill. It waits for later bills, so it is not part of this one. */
+export const PAID_AHEAD = "Paid in advance for later bills";
+
+/** The method on a ₹0 payment that closed a bill with money received earlier. */
+export const ADVANCE_METHOD = "Advance";
+
 const TAX_ROW = /^(tax |cgst |sgst |igst )/i;
 
 export function closedInvoiceView(raw: string | undefined, paid: number) {
@@ -197,8 +203,9 @@ export function closedInvoiceView(raw: string | undefined, paid: number) {
   }
   // The invoice is for the whole bill, so its tax is worked out before the earlier part payments come off.
   const received = -stored.filter((line) => line.description === RECEIVED_EARLIER).reduce((sum, line) => sum + line.amount, 0);
-  stored = stored.filter((line) => line.description !== RECEIVED_EARLIER);
-  const amount = paid + received;
+  const ahead = stored.filter((line) => line.description === PAID_AHEAD).reduce((sum, line) => sum + line.amount, 0);
+  stored = stored.filter((line) => line.description !== RECEIVED_EARLIER && line.description !== PAID_AHEAD);
+  const amount = paid + received - ahead;
   const source = stored.length > 0 ? stored : [{ description: "Payment", amount }];
 
   const added = source.flatMap((line) => (line.gst ? [{ ...line.gst, tax: line.amount }] : []));
@@ -207,7 +214,7 @@ export function closedInvoiceView(raw: string | undefined, paid: number) {
     // A promo comes off the total, tax and all, so it can leave less than the taxed lines came to.
     const share = Math.min(1, amount / taxed);
     const scaled = added.map((item) => ({ rate: item.rate, taxable: item.taxable * share, tax: item.tax * share }));
-    return { lines: source, received, tax: invoiceTotals(scaled, paise(Math.max(0, amount - taxed))) };
+    return { lines: source, received, ahead, tax: invoiceTotals(scaled, paise(Math.max(0, amount - taxed))) };
   }
 
   // Payments from before tax lines were kept: a payment above its lines means 18% was added.
@@ -216,9 +223,9 @@ export function closedInvoiceView(raw: string | undefined, paid: number) {
   const goodsSum = goods.reduce((sum, line) => sum + line.amount, 0);
   if (amount > goodsSum) {
     const onTop = gstOnRate(goodsSum, 18);
-    return { lines: goods, received, tax: invoiceTotals([{ rate: 18, taxable: onTop.taxable, tax: onTop.tax }], 0) };
+    return { lines: goods, received, ahead, tax: invoiceTotals([{ rate: 18, taxable: onTop.taxable, tax: onTop.tax }], 0) };
   }
-  return { lines: goods, received, tax: invoiceTotals([], amount) };
+  return { lines: goods, received, ahead, tax: invoiceTotals([], amount) };
 }
 
 export function gstIncluded(total: number, rate = 18) {

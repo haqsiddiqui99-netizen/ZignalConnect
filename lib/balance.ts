@@ -1,25 +1,25 @@
 import { renewalAfterBill } from "@/lib/bill-cycle";
 import { recordPaymentChange, trackBilling } from "@/lib/billing-history";
 import { invoiceFor, type BillPerson } from "@/lib/charges";
-import { getDb, one, run } from "@/lib/db";
+import { getDb, many, one, run } from "@/lib/db";
 import { formatInr, formatStamp, isDate, nowStamp, todayISO } from "@/lib/format";
 import { listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans } from "@/lib/queries";
 import { incomeDocument } from "@/lib/receipts";
-import { RECEIVED_EARLIER, paise, type BillLine } from "@/lib/tax";
+import { ADVANCE_METHOD, PAID_AHEAD, RECEIVED_EARLIER, paise, type BillLine } from "@/lib/tax";
 
 /**
- * Part payments still waiting to be used: every one recorded since the last full payment.
- * A full payment closes the bill and uses them up. Matching on dates instead would lose the money when a renewal date is edited.
- * `pay` is the payments row this condition applies to.
+ * Money still waiting to be used: every part payment recorded since the last full payment, and what that one left over.
+ * A full payment closes the bill and uses the rest up. Matching on dates instead would lose the money when a renewal date is edited.
+ * `pay` is the payments row, `OPEN_MONEY` picks the rows and `MONEY` is what each one is worth.
  */
-export const OPEN_PART_PAYMENT = `pay.kind = 'partial'
-  AND pay.id > COALESCE((SELECT MAX(done.id) FROM payments done WHERE done.customer_id = pay.customer_id AND done.kind = 'full'), 0)`;
+export const MONEY = "CASE WHEN pay.kind = 'partial' THEN pay.amount ELSE pay.advance END";
+export const OPEN_MONEY = `pay.id >= COALESCE((SELECT MAX(done.id) FROM payments done WHERE done.customer_id = pay.customer_id AND done.kind = 'full'), 0)`;
 
 export function partPaid(customerId: number) {
-  return one<{ n: number }>(`SELECT COALESCE(SUM(pay.amount), 0) AS n FROM payments pay WHERE pay.customer_id = ? AND ${OPEN_PART_PAYMENT}`, customerId)?.n ?? 0;
+  return one<{ n: number }>(`SELECT COALESCE(SUM(${MONEY}), 0) AS n FROM payments pay WHERE pay.customer_id = ? AND ${OPEN_MONEY}`, customerId)?.n ?? 0;
 }
 
-/** The open bill, what has been paid toward it, and what is left. Use `balance` wherever someone is asked to pay. */
+/** The open bill, what has been received for it, and what is left. `ahead` is money it does not need, which stays for later bills. Use `balance` wherever someone is asked to pay. */
 export function openBill(person: BillPerson & { id: number }) {
   const parts = {
     charges: listCustomerCharges(person.id),
@@ -29,7 +29,18 @@ export function openBill(person: BillPerson & { id: number }) {
   const bill = invoiceFor(person, parts.charges, parts);
   const received = partPaid(person.id);
   const balance = Math.max(0, bill.due - received);
-  return { ...parts, due: bill.due, lines: bill.lines, tax: bill.tax, partPaid: received, balance, covered: received > 0 && bill.due > 0 && balance === 0 };
+  return { ...parts, due: bill.due, lines: bill.lines, tax: bill.tax, partPaid: received, balance, ahead: Math.max(0, received - bill.due), covered: received > 0 && bill.due > 0 && balance === 0 };
+}
+
+/**
+ * The lines of a payment that closes a bill of `due`, when `received` came earlier. They add up to `amount`.
+ * What the bill does not need is the `advance`. Only this payment's own share of it is on the lines, because the rest is on an older receipt.
+ */
+export function payWith(lines: BillLine[], due: number, received: number, amount: number) {
+  const advance = Math.max(0, received + amount - due);
+  const fresh = Math.min(advance, amount);
+  const all = fresh > 0 ? [...lines, { description: PAID_AHEAD, amount: fresh }] : lines;
+  return { lineItems: JSON.stringify(withReceived(all, received - (advance - fresh))), advance };
 }
 
 /** What a payment of this amount does to the open bill. The lines of a closing payment add up to the bill less what came earlier. */
@@ -40,10 +51,9 @@ export function applyPayment(person: BillPerson & { id: number }, amount: number
     const share = amount / open.due;
     const taxes = open.tax.taxes.map((tax) => ({ rate: tax.rate, cgst: paise(tax.cgst * share), sgst: paise(tax.sgst * share) }));
     const part: BillLine = { description: "Part payment", amount, taxes };
-    return { kind: "partial" as const, lineItems: JSON.stringify([part]), balance: open.balance - amount };
+    return { kind: "partial" as const, lineItems: JSON.stringify([part]), advance: 0, balance: open.balance - amount };
   }
-  const { lines } = invoiceFor(person, open.charges, { ...open, paid: amount + open.partPaid });
-  return { kind: "full" as const, lineItems: JSON.stringify(withReceived(lines, open.partPaid)), balance: 0 };
+  return { kind: "full" as const, ...payWith(open.lines, open.due, open.partPaid, amount), balance: 0 };
 }
 
 /** What closing a bill changed. `lines` are plans and charges whose renewal moved, with the dates before and after. */
@@ -66,6 +76,7 @@ export function closeBill(
   paidOn: string,
   periodEnd: string,
   paymentId: number,
+  advance: number,
 ) {
   const charges = listCustomerCharges(person.id);
   const extraPlans = listCustomerExtraPlans(person.id);
@@ -93,28 +104,82 @@ export function closeBill(
   for (const id of usedDiscounts) run("UPDATE customer_discounts SET billed = 1 WHERE id = ? AND frequency = 'once'", id);
   run("UPDATE customers SET renew_date = ?, status = 'active', promise_on = '', promise_was_down = 0 WHERE id = ?", periodEnd, person.id);
   if (person.plan_frequency === "once") run("UPDATE customers SET plan_billed = 1 WHERE id = ?", person.id);
-  run("UPDATE payments SET undo = ? WHERE id = ?", JSON.stringify(undo), paymentId);
+  run("UPDATE payments SET undo = ?, advance = ? WHERE id = ?", JSON.stringify(undo), advance, paymentId);
+}
+
+/** What a corrected amount does to the money a full payment kept for later bills. */
+export function correctedAdvance(
+  customerId: number,
+  payment: { id: number; amount: number; kind: string; undo: string; advance: number; line_items: string },
+  amount: number,
+): { ok: true; advance: number; lineItems: string } | { ok: false; error: string } {
+  const same = { ok: true as const, advance: payment.advance, lineItems: payment.line_items };
+  // Payments from before `undo` was kept did not always list every line, so there is nothing sure to compare with.
+  if (amount === payment.amount || payment.kind !== "full" || !payment.undo) return same;
+  if (payment.id !== lastFullPayment(customerId)) {
+    if (payment.advance === 0) return same;
+    return { ok: false, error: "The extra money from this payment is already used on a later bill. Cancel this payment, then record it again with the right amount." };
+  }
+  const lines = JSON.parse(payment.line_items || "[]") as BillLine[];
+  const bill = lines.filter((line) => line.description !== PAID_AHEAD);
+  const wasFresh = lines.reduce((sum, line) => sum + line.amount, 0) - bill.reduce((sum, line) => sum + line.amount, 0);
+  const fresh = Math.max(0, amount - bill.reduce((sum, line) => sum + line.amount, 0));
+  return {
+    ok: true,
+    advance: payment.advance - wasFresh + fresh,
+    lineItems: JSON.stringify(fresh > 0 ? [...bill, { description: PAID_AHEAD, amount: fresh }] : bill),
+  };
+}
+
+function lastFullPayment(customerId: number) {
+  return one<{ id: number | null }>("SELECT MAX(id) AS id FROM payments WHERE customer_id = ? AND kind = 'full'", customerId)?.id ?? 0;
 }
 
 /**
  * Takes back a payment recorded by mistake, or one that bounced. Its receipt stays, marked as cancelled.
  * A part payment stops counting toward the open bill. The payment that closed the last bill opens that bill again.
- * An older one cannot be cancelled, because later bills were built on it.
+ * Bills that were closed since then with money received earlier open again too, because that money may be going back.
+ * An older one cannot be cancelled once a newer payment closed a bill, because later bills were built on it.
  */
-export function cancelPayment(
-  person: { id: number; renew_date: string },
-  providerId: number,
-  paymentId: number,
-  reason: string,
-  by: string,
-): { ok: true; reopened: boolean; renewDate: string } | { ok: false; error: string } {
+export function cancelPayment(person: { id: number; renew_date: string }, providerId: number, paymentId: number, reason: string, by: string): Cancelled {
+  const later = many<{ id: number; method: string }>(
+    "SELECT id, method FROM payments WHERE customer_id = ? AND kind = 'full' AND id > ? ORDER BY id DESC",
+    person.id,
+    paymentId,
+  );
+  const undoFirst = later.every((payment) => payment.method === ADVANCE_METHOD) ? later.map((payment) => payment.id) : [];
+  const db = getDb();
+  db.exec("BEGIN");
+  try {
+    let renewDate = person.renew_date;
+    let reopened = false;
+    for (const id of [...undoFirst, paymentId]) {
+      const result = cancelOne({ id: person.id, renew_date: renewDate }, providerId, id, reason, by);
+      if (!result.ok) {
+        db.exec("ROLLBACK");
+        return result;
+      }
+      renewDate = result.renewDate;
+      reopened ||= result.reopened;
+    }
+    db.exec("COMMIT");
+    return { ok: true, reopened, renewDate };
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+type Cancelled = { ok: true; reopened: boolean; renewDate: string } | { ok: false; error: string };
+
+function cancelOne(person: { id: number; renew_date: string }, providerId: number, paymentId: number, reason: string, by: string): Cancelled {
   const payment = one<{ id: number; amount: number; method: string; reference: string; paid_at: string; period_end: string; kind: string; undo: string }>(
     "SELECT id, amount, method, reference, paid_at, period_end, kind, undo FROM payments WHERE id = ? AND customer_id = ?",
     paymentId,
     person.id,
   );
   if (!payment) return { ok: false, error: "That payment was not found on this account." };
-  const lastFull = one<{ id: number | null }>("SELECT MAX(id) AS id FROM payments WHERE customer_id = ? AND kind = 'full'", person.id)?.id ?? 0;
+  const lastFull = lastFullPayment(person.id);
   const full = payment.kind === "full";
   if (payment.id < lastFull) return { ok: false, error: "This payment belongs to a bill that is closed. Cancel the newest full payment first." };
   if (full && !payment.undo) return { ok: false, error: "This payment was recorded before cancelling was available, so its bill cannot be opened again. Edit the payment, or change the renewal date with Change Plan." };
@@ -124,9 +189,7 @@ export function cancelPayment(
   const receipt = incomeDocument(payment.id, { role: "admin", providerId, uid: 0 });
   if (!receipt) return { ok: false, error: "That payment was not found on this account." };
   const undo = full ? (JSON.parse(payment.undo) as Undo) : null;
-  const db = getDb();
-  db.exec("BEGIN");
-  try {
+  {
     run(
       "INSERT INTO cancelled_payments (id, customer_id, amount, method, reference, paid_at, reason, cancelled_at, cancelled_by, receipt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       payment.id,
@@ -166,10 +229,6 @@ export function cancelPayment(
         for (const id of undo.discounts) run("UPDATE customer_discounts SET billed = 0 WHERE id = ? AND customer_id = ? AND frequency = 'once'", id, person.id);
       });
     }
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
   }
   return { ok: true, reopened: full, renewDate: undo?.renewDate ?? person.renew_date };
 }

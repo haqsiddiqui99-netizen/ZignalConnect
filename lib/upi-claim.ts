@@ -1,4 +1,4 @@
-import { applyPayment, closeBill, openBill, withReceived } from "@/lib/balance";
+import { applyPayment, closeBill, openBill, payWith } from "@/lib/balance";
 import { trackBilling } from "@/lib/billing-history";
 import { getDb, run } from "@/lib/db";
 import { formatInr, nowStamp, todayISO } from "@/lib/format";
@@ -39,6 +39,7 @@ export function settleClaim(person: Person, claim: UpiClaim, by: string) {
   db.exec("BEGIN");
   try {
     let lineItems: string;
+    let advance = 0;
     if (gap > 0) {
       // The promo was promised for this bill, so it goes on the bill and lowers what is left to pay.
       if (promo > 0) trackBilling(person.id, by, () => addPromo(person, claim.promo_name, promo, bill.due));
@@ -46,8 +47,7 @@ export function settleClaim(person: Person, claim: UpiClaim, by: string) {
     } else {
       const lines: BillLine[] = [...bill.lines];
       if (promo > 0) lines.push({ description: promoLine(claim.promo_name), amount: -promo });
-      if (gap < 0) lines.push({ description: "Additional amount", amount: -gap });
-      lineItems = JSON.stringify(withReceived(lines, bill.partPaid));
+      ({ lineItems, advance } = payWith(lines, bill.due - promo, bill.partPaid, claim.amount));
     }
     const full = kind === "full";
     const periodEnd = full ? renewalAfterPayment(person.renew_date, person.promise_on, today, person.bill_cycle) : person.renew_date;
@@ -55,7 +55,7 @@ export function settleClaim(person: Person, claim: UpiClaim, by: string) {
     const note = [
       `UPI reference ${claim.utr}, confirmed by ${by}`,
       claim.promo_name ? `Promo ${claim.promo_name}` : "",
-      gap < 0 ? `${formatInr(-gap)} more than the bill` : "",
+      gap < 0 ? `${formatInr(-gap)} more than the bill, kept for later bills` : "",
     ]
       .filter(Boolean)
       .join(". ");
@@ -74,7 +74,7 @@ export function settleClaim(person: Person, claim: UpiClaim, by: string) {
       lineItems,
     );
     paymentId = Number(saved.lastInsertRowid);
-    if (full) closeBill(person, today, periodEnd, paymentId);
+    if (full) closeBill(person, today, periodEnd, paymentId, advance);
     run("UPDATE upi_claims SET status = 'confirmed', decided_at = ?, decided_by = ?, payment_id = ? WHERE id = ?", nowStamp(), by, paymentId, claim.id);
     db.exec("COMMIT");
   } catch (error) {

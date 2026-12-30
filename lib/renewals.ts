@@ -1,4 +1,5 @@
 import { billCycleLabel } from "@/lib/bill-cycle";
+import { closeCoveredBills } from "@/lib/advance";
 import { openBill } from "@/lib/balance";
 import { many, one, run } from "@/lib/db";
 import { listDues } from "@/lib/dues";
@@ -258,6 +259,8 @@ export function purgeUnconfirmedDesks() {
 
 export async function runMorningReminders() {
   purgeUnconfirmedDesks();
+  // First, so nobody is reminded about or cut off for a bill that is already paid.
+  closeCoveredBills();
   await settleExpiredPromises();
   settleExpiredDeskPromises();
   const lines = await cutUnpaidLines();

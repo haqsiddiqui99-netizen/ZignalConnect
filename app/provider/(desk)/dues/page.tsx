@@ -26,7 +26,8 @@ function Hold({ row }: { row: DueRow }) {
   if (row.hold === "covered") {
     return (
       <>
-        Paid in parts. <Link href={`/provider/subscriber/${row.id}?tab=invoice`}>Close the bill</Link>
+        {row.status === "active" ? "Already paid. The bill closes by itself on the due date." : "Already paid."}{" "}
+        <Link href={`/provider/subscriber/${row.id}?tab=invoice`}>{row.status === "active" ? "See the bill" : "Close the bill"}</Link>
       </>
     );
   }
@@ -157,7 +158,7 @@ export default async function PaymentsDuePage({
                       {formatInr(row.balance)}
                       {row.partPaid > 0 ? (
                         <div className="fine">
-                          {formatInr(row.partPaid)} of {formatInr(row.bill)} paid
+                          {formatInr(Math.min(row.partPaid, row.bill))} of {formatInr(row.bill)} paid
                         </div>
                       ) : null}
                     </td>

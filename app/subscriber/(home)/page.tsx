@@ -96,7 +96,7 @@ export default async function PortalHome({
   const bill = openBill(person);
   const live =
     bill.covered && person.status !== "write_off"
-      ? { title: "Payment received", body: `Your payments cover this bill. ${session.brandName} will close it and move the renewal.` }
+      ? { title: "Payment received", body: `Your payments cover this bill. ${person.status === "active" ? `It renews by itself on ${formatDate(person.renew_date)}.` : `${session.brandName} will close it and move the renewal.`}` }
       : billingReminder(person.status, person.renew_date, person.plan_name, bill.balance, person.bill_cycle, person.promise_on);
 
   return (
@@ -123,7 +123,7 @@ export default async function PortalHome({
           <p className="hero-price">{formatInr(bill.balance)}</p>
           {bill.partPaid > 0 ? (
             <p>
-              {formatInr(bill.partPaid)} of {formatInr(bill.due)} received
+              {bill.ahead > 0 ? `${formatInr(bill.partPaid)} paid in advance` : `${formatInr(bill.partPaid)} of ${formatInr(bill.due)} received`}
             </p>
           ) : null}
           <p>

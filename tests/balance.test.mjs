@@ -47,7 +47,7 @@ test("paying the balance closes the bill, and its lines add up to what was paid"
 
 test("paying more than the balance shows the extra", () => {
   assert.equal(sum(out.over), 650);
-  assert.ok(out.over.some((line) => line.description === "Additional amount" && line.amount === 50));
+  assert.ok(out.over.some((line) => line.description === "Paid in advance for later bills" && line.amount === 50));
 });
 
 test("tax added on the bill is worked out on the whole bill", () => {

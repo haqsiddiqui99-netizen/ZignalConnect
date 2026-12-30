@@ -57,7 +57,7 @@ function dueBetween(account: Account, partPaid: number, from: string, to: string
   for (let next = account, count = 0; next.person.renew_date < to && count < 100; count += 1) {
     const bill = dueOn(next);
     if (next.person.renew_date >= from) total += Math.max(0, bill.due - received);
-    received = 0;
+    received = Math.max(0, received - bill.due);
     next = afterPaying(next, bill.usedDiscounts, today);
   }
   return total;

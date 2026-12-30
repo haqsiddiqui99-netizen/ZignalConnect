@@ -100,7 +100,7 @@ export function subscriberCredit(subscriber?: { id: number; installation_date: s
   const unlock = addMonths(subscriber.installation_date, 1);
   if (today < unlock) return { value: "", placeholder: `Not rated until ${formatDate(unlock)}` };
   const payments = many<{ paid_at: string; period_start: string }>(
-    "SELECT paid_at, period_start FROM payments WHERE customer_id = ? AND kind = 'full' AND period_start <> '' ORDER BY paid_at DESC LIMIT 6",
+    "SELECT paid_at, period_start FROM payments WHERE customer_id = ? AND kind = 'full' AND method <> 'Advance' AND period_start <> '' ORDER BY paid_at DESC LIMIT 6",
     subscriber.id,
   );
   const late = payments.map((payment) => daysUntil(payment.paid_at.slice(0, 10)) - daysUntil(payment.period_start.slice(0, 10)));
@@ -124,6 +124,8 @@ export type Payment = {
   note: string;
   kind: "full" | "partial";
   line_items?: string;
+  /** Money above the bill, kept for later bills. */
+  advance: number;
 };
 
 export type CancelledPayment = Pick<Payment, "id" | "amount" | "method" | "reference" | "paid_at"> & { reason: string; cancelled_at: string; cancelled_by: string };
@@ -961,7 +963,7 @@ export function collectionReport(providerId: number) {
      JOIN customers c ON c.id = pay.customer_id
      JOIN users u ON u.id = c.user_id
      JOIN plans p ON p.id = c.plan_id
-     WHERE u.provider_id = ? AND pay.paid_at >= ? AND pay.paid_at < ?
+     WHERE u.provider_id = ? AND pay.method <> 'Advance' AND pay.paid_at >= ? AND pay.paid_at < ?
      GROUP BY p.id
      ORDER BY amount DESC`,
     providerId,
@@ -974,7 +976,7 @@ export function collectionReport(providerId: number) {
      FROM payments pay
      JOIN customers c ON c.id = pay.customer_id
      JOIN users u ON u.id = c.user_id
-     WHERE u.provider_id = ? AND pay.paid_at >= ? AND pay.paid_at < ?
+     WHERE u.provider_id = ? AND pay.method <> 'Advance' AND pay.paid_at >= ? AND pay.paid_at < ?
      GROUP BY area
      ORDER BY amount DESC`,
     providerId,

@@ -45,7 +45,8 @@ function ClosedInvoiceBreakdown({ payment }: { payment: Payment }) {
           ))}
         </tbody>
       </table>
-      <InvoiceTotalsBlock tax={closed.tax} received={closed.received} paid={payment.amount} />
+      <InvoiceTotalsBlock tax={closed.tax} received={closed.received} paid={payment.amount - closed.ahead} />
+      {closed.ahead > 0 ? <p className="fine">{formatInr(closed.ahead)} more was paid with this bill and kept for later bills.</p> : null}
     </>
   );
 }
@@ -77,7 +78,7 @@ function InvoiceTotalsBlock({ tax, received = 0, paid }: { tax: InvoiceTotals; r
       {received > 0 ? (
         <>
           <div>
-            <span>Part payments received</span>
+            <span>Received earlier</span>
             <span>{formatInr(-received, 2)}</span>
           </div>
           <div>
@@ -307,6 +308,8 @@ export function SubscriberBilling({
   const bill = invoiceFor(person, charges, { discounts, extraPlans });
   const balance = Math.max(0, bill.due - partPaid);
   const covered = partPaid > 0 && bill.due > 0 && balance === 0;
+  const ahead = Math.max(0, partPaid - bill.due);
+  const closesAlone = covered && person.status === "active" && isDate(person.renew_date);
   const openCharges = charges.filter((charge) => charge.frequency !== "once" || !charge.billed);
   const billedCharges = charges.filter((charge) => charge.frequency === "once" && charge.billed);
   const closedInvoices = payments.filter((payment) => payment.kind !== "partial");
@@ -330,13 +333,41 @@ export function SubscriberBilling({
         ? "Renewal date is still ahead."
         : "This invoice is still open.";
 
+  const recordForm = (
+        <KeepForm action={recordPayment} className="stack" style={{ marginTop: 16 }}>
+          <input type="hidden" name="customer_id" value={person.id} />
+          <input type="hidden" name="renew_date" value={person.renew_date} />
+          <div className="row-2">
+            <label className="field">
+              <span>Record payment (₹)</span>
+              <input name="amount" type="number" min={1} step={1} required defaultValue={balance || ""} />
+            </label>
+            <label className="field">
+              <span>Method</span>
+              <select name="method" defaultValue="UPI">
+                <option>UPI</option>
+                <option>Card</option>
+                <option>Net banking</option>
+                <option>Cash</option>
+                <option>Internet</option>
+              </select>
+            </label>
+          </div>
+          <label className="field">
+            <span>Note</span>
+            <input name="note" placeholder="Receipt number, UPI reference, who paid" />
+          </label>
+          <SubmitButton pendingLabel="Recording…">Record payment</SubmitButton>
+        </KeepForm>
+  );
+
   return (
     <div className="stack">
       {part === "invoice" && view !== "closed" ? (
       <article className="card">
         <h2>Open invoice</h2>
         <p className="fine">
-          {invoiceNote} These lines are not on a receipt yet. The amount due is {formatInr(balance)}.{partPaid > 0 ? ` ${formatInr(partPaid)} of ${formatInr(bill.due)} is already paid.` : ""}
+          {invoiceNote} These lines are not on a receipt yet. The amount due is {formatInr(balance)}.{partPaid === 0 ? "" : ahead > 0 ? ` ${formatInr(partPaid)} is already paid, so ${formatInr(ahead)} stays for later bills.` : ` ${formatInr(partPaid)} of ${formatInr(bill.due)} is already paid.`}
         </p>
         {bill.lines.length === 0 ? (
           <p>Nothing is waiting on the next bill.</p>
@@ -368,7 +399,7 @@ export function SubscriberBilling({
                 ))}
               </tbody>
             </table>
-            <InvoiceTotalsBlock tax={bill.tax} received={partPaid} />
+            <InvoiceTotalsBlock tax={bill.tax} received={Math.min(partPaid, bill.due)} />
           </div>
         )}
         {later.length > 0 ? (
@@ -377,38 +408,27 @@ export function SubscriberBilling({
           </p>
         ) : null}
         {covered ? (
+          <>
           <form action={closeCoveredBill} className="stack" style={{ marginTop: 16 }}>
             <input type="hidden" name="customer_id" value={person.id} />
-            <p>The part payments cover this bill. Close it to move the renewal. No new payment is recorded.</p>
-            <SubmitButton pendingLabel="Closing…">Close bill and renew</SubmitButton>
+            <p>
+              Money received earlier covers this bill.{" "}
+              {closesAlone
+                ? person.renew_date > today
+                  ? `It closes by itself on ${formatDate(person.renew_date)} and the renewal moves on.`
+                  : "It closes by itself within the hour and the renewal moves on."
+                : "Close it to move the renewal on."}{" "}
+              No new money is recorded.
+            </p>
+            <SubmitButton pendingLabel="Closing…">{closesAlone ? "Close it now" : "Close bill and renew"}</SubmitButton>
           </form>
-        ) : (
-        <KeepForm action={recordPayment} className="stack" style={{ marginTop: 16 }}>
-          <input type="hidden" name="customer_id" value={person.id} />
-          <input type="hidden" name="renew_date" value={person.renew_date} />
-          <div className="row-2">
-            <label className="field">
-              <span>Record payment (₹)</span>
-              <input name="amount" type="number" min={1} step={1} required defaultValue={balance || ""} />
-            </label>
-            <label className="field">
-              <span>Method</span>
-              <select name="method" defaultValue="UPI">
-                <option>UPI</option>
-                <option>Card</option>
-                <option>Net banking</option>
-                <option>Cash</option>
-                <option>Internet</option>
-              </select>
-            </label>
-          </div>
-          <label className="field">
-            <span>Note</span>
-            <input name="note" placeholder="Receipt number, UPI reference, who paid" />
-          </label>
-          <SubmitButton pendingLabel="Recording…">Record payment</SubmitButton>
-        </KeepForm>
-        )}
+          <details className="add-fold">
+            <summary>Record another payment</summary>
+            <p className="fine">Recording more money closes this bill now. The money is kept for later bills.</p>
+            {recordForm}
+          </details>
+          </>
+        ) : recordForm}
         {canPromise || promised ? (
           <div className="promise-pay">
             <h2>Promise to pay</h2>
@@ -803,6 +823,7 @@ export function SubscriberBilling({
                     <td>
                       {payment.method}
                       <div className="fine">{payment.kind === "partial" ? "Partial" : "Full cycle"}</div>
+                      {payment.advance > 0 ? <div className="fine">{formatInr(payment.advance)} left after this bill</div> : null}
                     </td>
                     <td className="num">{formatInr(payment.amount)}</td>
                     <td>
@@ -811,7 +832,7 @@ export function SubscriberBilling({
                       <Link href={`/provider/receipt/income/${payment.id}`}>Receipt</Link>
                     </td>
                     <td>
-                      {isOwner ? (
+                      {isOwner && payment.method !== "Advance" ? (
                         <div className="demo-row">
                           <LineLinks href={`${base}&line=payment-${payment.id}`} editing={line === `payment-${payment.id}`} />
                           {line === `cancel-${payment.id}` ? null : <Link href={`${base}&line=cancel-${payment.id}`}>Cancel payment</Link>}
@@ -834,6 +855,7 @@ export function SubscriberBilling({
                 {payment.kind === "partial"
                   ? "This part payment stops counting toward the open bill."
                   : "The bill this payment closed opens again, and the renewal date goes back."}{" "}
+                {payment.advance > 0 ? "The extra money it kept for later bills is taken back too, and any bill paid with it opens again." : ""}{" "}
                 The receipt stays on file, marked Cancelled. No money is returned, so give any refund yourself.
               </p>
               <label className="field">

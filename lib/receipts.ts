@@ -2,7 +2,7 @@ import { many, one, run } from "@/lib/db";
 import { CATALOG, isProductPlan } from "@/lib/entitlements";
 import { formatDate, formatInr, formatStamp, nowStamp, todayISO } from "@/lib/format";
 import { getPlatformProfile, getProvider, getUsage, trialStatus } from "@/lib/queries";
-import { RECEIVED_EARLIER, closedInvoiceView, gstAdded, gstIncluded, gstMode, paise, type BillLine } from "@/lib/tax";
+import { PAID_AHEAD, RECEIVED_EARLIER, closedInvoiceView, gstAdded, gstIncluded, gstMode, paise, type BillLine } from "@/lib/tax";
 import type { ReceiptDoc } from "@/components/receipt-sheet";
 
 export type DeskCharge = {
@@ -95,20 +95,29 @@ function storedLines(row: IncomeRow) {
 
 /** This receipt is only for the balance. The earlier part payments have their own, and the closed invoice has the full breakdown. */
 function balanceLine(stored: BillLine[], paid: number, received: number) {
-  const items = stored.filter((line) => line.amount > 0 && !line.gst).map((line) => line.description).join("; ");
-  return {
-    description: `Balance of ${formatInr(paid + received)} bill, after ${formatInr(received)} received earlier: ${items}`,
+  const ahead = stored.find((line) => line.description === PAID_AHEAD)?.amount ?? 0;
+  const items = stored.filter((line) => line.amount > 0 && !line.gst && line.description !== PAID_AHEAD).map((line) => line.description).join("; ");
+  const balance = {
+    description: `Balance of ${formatInr(paid + received - ahead)} bill, after ${formatInr(received)} received earlier: ${items}`,
     sac: "998422",
-    amount: paid,
+    amount: paid - ahead,
   };
+  return ahead > 0 ? [balance, { description: PAID_AHEAD, sac: "998422", amount: ahead }] : [balance];
 }
 
 /** The tax in this payment, by rate, when the bill kept its tax lines. A balance carries its share of the whole bill's tax. */
 function keptTax(row: IncomeRow, stored: BillLine[], received: number) {
   if (!stored.some((line) => line.gst)) return null;
-  const share = row.amount / (row.amount + received);
+  const view = closedInvoiceView(row.line_items, row.amount);
+  const toBill = row.amount - view.ahead;
+  const share = toBill / (toBill + received);
   const round = (value: number) => Math.round(value * 100) / 100;
-  const taxes = closedInvoiceView(row.line_items, row.amount).tax.taxes.map((tax) => ({ rate: tax.rate, cgst: round(tax.cgst * share), sgst: round(tax.sgst * share) }));
+  const taxes = view.tax.taxes.map((tax) => ({ rate: tax.rate, cgst: round(tax.cgst * share), sgst: round(tax.sgst * share) }));
+  if (view.ahead > 0 && taxes[0]) {
+    // Money paid in advance has its tax inside it, at this bill's main rate.
+    const inside = gstIncluded(view.ahead, taxes[0].rate);
+    taxes[0] = { rate: taxes[0].rate, cgst: round(taxes[0].cgst + inside.cgst), sgst: round(taxes[0].sgst + inside.sgst) };
+  }
   return { taxes, taxable: round(row.amount - taxes.reduce((sum, tax) => sum + tax.cgst + tax.sgst, 0)) };
 }
 
@@ -128,7 +137,7 @@ function buildIncome(row: IncomeRow): ReceiptDoc {
   const received = -stored.filter((line) => line.description === RECEIVED_EARLIER).reduce((sum, line) => sum + line.amount, 0);
   const lines =
     received > 0
-      ? [balanceLine(stored, row.amount, received)]
+      ? balanceLine(stored, row.amount, received)
       : stored.length > 0
       ? stored.map((line) => ({ description: line.description, sac: line.gst ? "" : "998422", amount: line.amount }))
       : [
