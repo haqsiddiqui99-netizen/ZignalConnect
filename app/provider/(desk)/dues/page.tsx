@@ -11,7 +11,6 @@ import { dueLabel, formatDate, formatInr, formatStamp } from "@/lib/format";
 import { lineStatusLabel } from "@/lib/line-status";
 import { mailConfigured } from "@/lib/mail";
 import { whatsAppRemindersReady } from "@/lib/whatsapp";
-import { settleExpiredPromises } from "@/lib/promise-pay";
 
 export const metadata = { title: "Payments due" };
 
@@ -53,7 +52,6 @@ export default async function PaymentsDuePage({
 }) {
   const session = await requireRole("admin");
   const params = await searchParams;
-  await settleExpiredPromises();
   const view = isDueView(params.view) ? params.view : "all";
   const q = params.q?.trim() ?? "";
   const todo = params.todo === "1";
@@ -169,6 +167,7 @@ export default async function PaymentsDuePage({
                         {row.promised ? " · Promise to Pay" : ""}
                         {row.status !== "active" ? ` · ${lineStatusLabel(row.status)}` : ""}
                       </div>
+                      {row.cutFailed ? <div className="due-failed">Still connected. {row.cutFailed}</div> : null}
                     </td>
                     <td className="fine">
                       {row.whatsappAt ? (

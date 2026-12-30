@@ -16,7 +16,7 @@ import { allows } from "@/lib/entitlements";
 import { connectionId, formatStamp } from "@/lib/format";
 import { presetReminder } from "@/lib/reminder-text";
 import { whatsAppRemindersReady } from "@/lib/whatsapp";
-import { settleExpiredPromises } from "@/lib/promise-pay";
+import { failedCut } from "@/lib/promise-pay";
 import { getSubscriber, listCancelledPayments, listChargeCatalogue, listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans, listDiscountCatalogue, listPayments, listPlans, listReminders } from "@/lib/queries";
 
 const TABS = [
@@ -55,9 +55,9 @@ export default async function CustomerDetailPage({
   const session = await requireRole("admin");
   const { id } = await params;
   const query = await searchParams;
-  await settleExpiredPromises();
   const person = getSubscriber(Number(id), session.providerId);
   if (!person) notFound();
+  const cutFailed = failedCut(person) && openBill(person).balance > 0 ? failedCut(person) : "";
   const tab = readTab(query.tab);
   const editing = tab === "account" && query.edit === "1";
   const showArea = allows(session.productPlan, "areas");
@@ -93,6 +93,11 @@ export default async function CustomerDetailPage({
         <StatusPill status={person.status} renewDate={person.renew_date} />
       </header>
       <Banner error={query.error} notice={query.notice} />
+      {cutFailed ? (
+        <p className="banner bad">
+          This line should be off for an unpaid bill, but it is still connected. {cutFailed} The app tries again every hour between 9 am and 8 pm.
+        </p>
+      ) : null}
       <nav className="catalogue-tabs" aria-label="Subscriber">
         {TABS.map((item) => (
           <Link key={item.id} href={`/provider/subscriber/${person.id}?tab=${item.id}`} className={tab === item.id ? "active" : undefined}>

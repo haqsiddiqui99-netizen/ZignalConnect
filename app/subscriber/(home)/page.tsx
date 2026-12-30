@@ -19,7 +19,6 @@ import {
   todayISO,
 } from "@/lib/format";
 import { allows } from "@/lib/entitlements";
-import { settleExpiredPromises } from "@/lib/promise-pay";
 import {
   getSubscriberByUserId,
   listCustomerOffers,
@@ -87,7 +86,6 @@ export default async function PortalHome({
 }) {
   const session = await requireRole("customer");
   const query = await searchParams;
-  await settleExpiredPromises();
   const person = getSubscriberByUserId(session.uid);
   if (!person) notFound();
   const payments = listPayments({ customerId: person.id }).slice(0, 3);

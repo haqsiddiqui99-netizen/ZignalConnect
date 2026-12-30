@@ -261,7 +261,7 @@ export async function runMorningReminders() {
   purgeUnconfirmedDesks();
   // First, so nobody is reminded about or cut off for a bill that is already paid.
   closeCoveredBills();
-  await settleExpiredPromises();
+  settleExpiredPromises();
   settleExpiredDeskPromises();
   const lines = await cutUnpaidLines();
   const providers = many<{ id: number; name: string; whatsapp_auto: number; product_plan: ProductPlan; closed_at: string }>(

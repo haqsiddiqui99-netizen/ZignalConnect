@@ -4,7 +4,7 @@ const { addDays, todayISO, nowStamp } = await import("../lib/format.ts");
 const { applyPayment, openBill } = await import("../lib/balance.ts");
 const { getSubscriber } = await import("../lib/queries.ts");
 const { closedInvoiceView } = await import("../lib/tax.ts");
-const { settleExpiredPromises } = await import("../lib/promise-pay.ts");
+const { cutUnpaidLines, settleExpiredPromises } = await import("../lib/promise-pay.ts");
 
 const db = getDb();
 const desk = db.prepare("SELECT id FROM providers WHERE name = 'Lumen Fibre'").get().id;
@@ -44,7 +44,8 @@ pay(id, 600, "partial");
 out.covered = view();
 db.prepare("UPDATE customers SET promise_on = ?, disconnect_unpaid = 1 WHERE id = ?").run(addDays(today, -1), id);
 db.prepare("UPDATE customers SET promise_on = ?, disconnect_unpaid = 1 WHERE id = ?").run(addDays(today, -1), otherId);
-await settleExpiredPromises();
+settleExpiredPromises();
+await cutUnpaidLines(Date.parse(`${today}T10:00:00+05:30`));
 out.coveredStatus = person().status;
 out.owingStatus = getSubscriber(otherId, desk).status;
 pay(id, 1, "full");
