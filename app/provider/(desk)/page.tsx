@@ -4,9 +4,10 @@ import { requireRole } from "@/lib/auth";
 import { claimCheck } from "@/lib/upi-claim";
 import { BILL_TERMS, OVERAGE_RATE, isBillTerm, limitLabel, planForBook, termQuote, type BillTerm } from "@/lib/entitlements";
 import { formatDate, formatInr, formatSpeed, formatStamp, greeting } from "@/lib/format";
-import { listStuckLines } from "@/lib/line-sync";
+import { hasBox, listStuckLines } from "@/lib/line-sync";
 import { lineStatusLabel } from "@/lib/line-status";
 import {
+  countNoLineName,
   dashboard,
   getPlatformProfile,
   getSubscriber,
@@ -41,6 +42,7 @@ export default async function AdminHome({
     return { ...claim, check: person ? claimCheck(person, claim) : null };
   });
   const stuck = listStuckLines(session.providerId);
+  const unnamed = hasBox(session.providerId) ? countNoLineName(session.providerId) : 0;
   const stats = dashboard(session.providerId);
   const usage = getUsage(session.providerId);
   const plans = listPlans(session.providerId);
@@ -134,6 +136,14 @@ export default async function AdminHome({
         <p className="banner info">
           Subscribers can only pay cash right now. Add your business UPI ID and they also get a UPI QR code on their Pay page.{" "}
           <Link href="/provider/settings">Add UPI ID</Link>
+        </p>
+      ) : null}
+      {unnamed > 0 ? (
+        <p className="banner info">
+          {unnamed} {unnamed === 1 ? "subscriber has" : "subscribers have"} no PPPoE username, so the app cannot turn {unnamed === 1 ? "that line" : "those lines"} on or
+          off. <Link href="/provider/subscriber?line=none">Show them</Link>
+          {" · "}
+          <Link href="/provider/import">Add them with a file</Link>
         </p>
       ) : null}
       {claims.length > 0 ? (

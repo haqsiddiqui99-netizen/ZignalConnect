@@ -41,6 +41,10 @@ const ACCOUNT_HEADERS: Record<string, string> = {
   "disconnect on non-pay": "disconnectUnpaid",
   "tax on invoice": "invoiceTax",
   "invoice tax": "invoiceTax",
+  "pppoe username": "lineName",
+  "pppoe user name": "lineName",
+  "pppoe user": "lineName",
+  pppoe: "lineName",
 };
 
 const PLAN_HEADERS: Record<string, string> = {
@@ -193,9 +197,10 @@ export async function customerWorkbook(catalogue: { plans: string[]; charges: st
     "area",
     "bill cycle",
     "Tax on invoice(%)",
+    "PPPoE username",
   ];
   account.addRow(accountColumns);
-  account.addRow(["Arjun Mehta", "amehta1", "arjun.mehta@mail.com", "9820091104", "400001", "14, Pali Hill Road", "Mumbai", "Residential", "Yes", "No", "2026-02-01", "ONT in the living room", "West", "Monthly", "Included"]);
+  account.addRow(["Arjun Mehta", "amehta1", "arjun.mehta@mail.com", "9820091104", "400001", "14, Pali Hill Road", "Mumbai", "Residential", "Yes", "No", "2026-02-01", "ONT in the living room", "West", "Monthly", "Included", "arjun.mehta"]);
   styleSheet(account);
 
   const plans = workbook.addWorksheet("Internet plan");

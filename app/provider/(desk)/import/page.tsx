@@ -100,7 +100,8 @@ export default async function ImportPage({
           <div className="stack after-form">
             <strong>Use the template tabs.</strong>
             <ol className="fine info-list">
-              <li>The file has four tabs: Account, Internet plan, One-time charge, and Discount. The same user_id ties the rows together. Upload it again for a user_id that is already on the desk to add the plan, charge, and discount lines. A file with only those tabs updates existing subscribers.</li>
+              <li>The file has four tabs: Account, Internet plan, One-time charge, and Discount. The same user_id ties the rows together. Upload it again for a user_id that is already on the desk to add plans, charges, and discounts, and to change the name, mobile, address, city, PIN code, area, or PPPoE username. A blank cell changes nothing. Billing and reminder settings of an existing subscriber stay as they are.</li>
+              <li>PPPoE username is the subscriber's login on your MikroTik router or RADIUS. Without it, the app cannot turn that line on or off. Each subscriber needs their own. To add them for existing subscribers, fill in user_id and PPPoE username on the Account tab and leave the rest blank.</li>
               <li>Every Account row needs a user_id, unique on this desk, such as amehta1 for Arjun Mehta: 3 to 32 lowercase letters, numbers, and . _ -, starting with a letter. The email is still the portal login.</li>
               <li>Internet plan names, one-time charge names, and discount names must already be on the Catalogue page. This file does not create them. Those columns, plus bill cycle, account category, send payment reminder, disconnect on non pay, and Internet Plan frequency, are dropdowns in the template. Download the template again after you add a plan, charge, or discount.</li>
               <li>Put one customer on Account. The first Internet plan row for that user_id is the main plan. Another row with the same user_id adds another plan.</li>
@@ -128,6 +129,26 @@ export default async function ImportPage({
               <p>
                 {report.batch.imported} added{report.batch.updated ? `, ${report.batch.updated} updated` : ""}, {report.batch.skipped} skipped.
               </p>
+              {report.changes.length > 0 ? (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Row</th>
+                        <th>What changed</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.changes.map((change) => (
+                        <tr key={`${change.line}-${change.message}`}>
+                          <td>{change.line}</td>
+                          <td>{change.message}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
               {report.issues.length === 0 ? (
                 <p className="fine">Every row in that file was accepted.</p>
               ) : (

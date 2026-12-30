@@ -233,7 +233,7 @@ export function SubscriberForm({
         <div className="form-block-head">
           <div>
             <h2>Line login</h2>
-            <p>Optional. Used when Settings is connected to MikroTik or RADIUS. Active turns that login on. Paused, Disconnect, Collection, and Write off turn it off.</p>
+            <p>Needed when Settings is connected to MikroTik or RADIUS. Each subscriber needs their own. Active turns that login on. Paused, Disconnect, Collection, and Write off turn it off.</p>
           </div>
         </div>
         <label className="field">

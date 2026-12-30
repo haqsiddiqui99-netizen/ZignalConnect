@@ -48,7 +48,7 @@ import { addHit, clearHits, clientIp, HOUR, isBlocked, MINUTE } from "@/lib/rate
 import { seal } from "@/lib/secret-box";
 import { complaintCode, complaintIsFinished, isComplaintStatus, slaHoursFor } from "@/lib/complaints";
 import { isLineStatus, type LineStatus } from "@/lib/line-status";
-import { lineBox, readCert, testLogin, type LineBox } from "@/lib/line-link";
+import { LINE_NAME, LINE_NAME_RULE, lineBox, readCert, testLogin, type LineBox } from "@/lib/line-link";
 import {
   billCycleFromImport,
   cycleAmount,
@@ -65,7 +65,8 @@ import { collectSubscriberPayment, markUpgradePaid, orderPayable, promoOff, type
 import { readGatewayPayment, savedPaymentLine } from "@/lib/pay-instrument";
 import { bookAgentCommission } from "@/lib/commission";
 import { syncDeskOverflow } from "@/lib/receipts";
-import { MISS_LIMIT, keepLineError, retryLines, setLine } from "@/lib/line-sync";
+import { accountUpdate, saveAccountUpdate } from "@/lib/import-account";
+import { MISS_LIMIT, hasBox, keepLineError, retryLines, setLine } from "@/lib/line-sync";
 import { promiseAllowed, promiseWindow, renewalAfterPayment } from "@/lib/promise-pay";
 import { nextDeskFeeDate, postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
@@ -79,7 +80,7 @@ import { billingSnapshot, recordBillingChanges, recordPaymentChange, subscribers
 import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { paymentSource, readPaymentWorkbook } from "@/lib/payment-book";
-import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, listCustomerCharges, listCustomerExtraPlans, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, maskAccount, listOpenDesks, listCustomerDiscounts, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
+import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, listCustomerCharges, listCustomerExtraPlans, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, lineNameOwner, maskAccount, listOpenDesks, listCustomerDiscounts, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
 import { isValidUserId, normalizeUserId, USER_ID_RULE } from "@/lib/user-id";
 import { SUPPORT_STATUSES, supportIsFinished } from "@/lib/support";
 
@@ -367,8 +368,11 @@ function readSubscriberInput(
   if (!isBillCycle(billCycle)) return { ok: false, error: "Choose a bill cycle." };
   if (notes.length > 500) return { ok: false, error: "Keep notes under 500 characters." };
   if (area.length > 80) return { ok: false, error: "Keep the area name short." };
-  if (lineName && !/^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/.test(lineName)) {
-    return { ok: false, error: "Use the PPPoE username from the router: letters, numbers, and . _ @ -." };
+  if (lineName && !LINE_NAME.test(lineName)) return { ok: false, error: LINE_NAME_RULE };
+  // Two that already share one from before can still save other changes.
+  if (lineName && getSubscriber(customerId, providerId)?.line_name !== lineName) {
+    const owner = lineNameOwner(providerId, lineName, customerId);
+    if (owner) return { ok: false, error: `The PPPoE username ${lineName} is already on ${owner.name}. Each line needs its own.` };
   }
   if (!isAccountCategory(accountCategory)) return { ok: false, error: "Choose an account category." };
   if (planId && !one("SELECT id FROM plans WHERE id = ? AND provider_id = ?", planId, providerId)) {
@@ -2365,8 +2369,13 @@ export async function importCustomers(formData: FormData) {
   const seenEmails = new Set<string>();
   let slots = usage.trial.active ? Number.POSITIVE_INFINITY : usage.overflowSlots;
   const issues: { line: number; message: string }[] = [];
+  const changes: { line: number; message: string }[] = [];
+  const seenLines = new Map<string, string>();
+  const boxed = hasBox(session.providerId);
+  let tellNetwork = false;
   let imported = 0;
   let updated = 0;
+  let unchanged = 0;
   const today = todayISO();
   const welcomes: { email: string; password: string }[] = [];
   const db = getDb();
@@ -2481,7 +2490,19 @@ export async function importCustomers(formData: FormData) {
         if (seenEmails.has(email)) fail(row.line, `Account, row ${row.line}: That email is already on this file.`);
         else if (email && one("SELECT id FROM users WHERE lower(email) = ?", email)) fail(row.line, `Account, row ${row.line}: That email is already used.`);
       }
+      const lineName = (row.cells.lineName ?? "").trim();
+      const person = existing ? getSubscriber(existing.customerId, session.providerId) : undefined;
+      const account = person && row.line > 0 ? accountUpdate(person, session.providerId, row.cells, allows(session.productPlan, "areas"), dated) : null;
+      for (const error of account?.errors ?? []) fail(row.line, `Account, row ${row.line}: ${error}`);
+      if (lineName && problems.length === 0) {
+        const other = seenLines.get(lineName.toLowerCase());
+        if (other) fail(row.line, `Account, row ${row.line}: PPPoE username ${lineName} is already on this file for ${other}.`);
+        else seenLines.set(lineName.toLowerCase(), userId);
+      }
       if (!existing && problems.length === 0) {
+        if (lineName && !LINE_NAME.test(lineName)) fail(row.line, `Account, row ${row.line}: ${LINE_NAME_RULE}`);
+        const owner = lineName ? lineNameOwner(session.providerId, lineName) : undefined;
+        if (owner) fail(row.line, `Account, row ${row.line}: PPPoE username ${lineName} is already on ${owner.name}.`);
         if (name.length < 2) fail(row.line, `Account, row ${row.line}: Name is missing.`);
         if (!/^\S+@\S+\.\S+$/.test(email)) fail(row.line, `Account, row ${row.line}: Email is not valid.`);
         if (!/^[6-9]\d{9}$/.test(mobile)) fail(row.line, `Account, row ${row.line}: Mobile must be a 10-digit number.`);
@@ -2595,6 +2616,16 @@ export async function importCustomers(formData: FormData) {
 
       if (existing) {
         const before = billingSnapshot(existing.customerId);
+        const done = [...(account?.update.changed ?? [])];
+        if (person && account && done.length > 0) {
+          saveAccountUpdate(person, account.update);
+          const next = account.update.values.line_name;
+          // A line that is off here was never turned off on the network without a username. A new username replaces one that was told.
+          if (boxed && next !== person.line_name && (person.status !== "active" || person.line_name)) {
+            keepLineError({ id: person.id, line_name: next }, person.status === "active", "The username came from an import and the network has not been told yet.");
+            tellNetwork = true;
+          }
+        }
         const heldPlans = new Set(
           many<{ plan_id: number; bill_cycle: string }>(
             "SELECT plan_id, bill_cycle FROM customer_extra_plans WHERE customer_id = ?",
@@ -2623,6 +2654,7 @@ export async function importCustomers(formData: FormData) {
             extra.renewal || existing.renewal,
           );
           heldPlans.add(key);
+          done.push(`Internet plan ${plans.find((plan) => plan.id === extra.planId)?.name ?? ""} added`);
         }
         for (const charge of preparedCharges) {
           if (heldCharges.has(charge.label.toLowerCase())) continue;
@@ -2637,6 +2669,7 @@ export async function importCustomers(formData: FormData) {
             charge.activation,
           );
           heldCharges.add(charge.label.toLowerCase());
+          done.push(`Charge ${charge.label} added`);
         }
         for (const discount of preparedDiscounts) {
           if (heldDiscounts.has(discount.name.toLowerCase())) continue;
@@ -2650,10 +2683,18 @@ export async function importCustomers(formData: FormData) {
             discount.value,
           );
           heldDiscounts.add(discount.name.toLowerCase());
+          done.push(`Discount ${discount.name} added`);
         }
         recordBillingChanges(existing.customerId, before, `${session.name} (import)`);
         seen.add(userId);
-        updated += 1;
+        const kept = account?.update.kept ?? [];
+        const line = row.line || Math.min(...[...planRows, ...chargeRows, ...discountRows].map((child) => child.line));
+        if (done.length > 0 || kept.length > 0) {
+          const keptNote = kept.length > 0 ? ` Different in the file but not changed: ${kept.join(", ")}. Change those on the subscriber's page.` : "";
+          changes.push({ line, message: `${person?.name ?? userId} (${userId}): ${done.length > 0 ? done.join("; ") : "Nothing changed"}.${keptNote}` });
+        }
+        if (done.length > 0) updated += 1;
+        else unchanged += 1;
         continue;
       }
 
@@ -2671,8 +2712,8 @@ export async function importCustomers(formData: FormData) {
       const customer = run(
         `INSERT INTO customers
           (user_id, user_code, mobile, address, city, pincode, status, plan_id, renew_date, installation_date, notes, area, bill_cycle, reminders, account_category, disconnect_unpaid,
-           plan_frequency, plan_tax_included, plan_tax_percent, invoice_tax_included, invoice_tax_percent, plan_amount, plan_cycle, plan_label)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'recurring', ?, ?, ?, ?, ?, ?, '')`,
+           plan_frequency, plan_tax_included, plan_tax_percent, invoice_tax_included, invoice_tax_percent, plan_amount, plan_cycle, plan_label, line_name)
+         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'recurring', ?, ?, ?, ?, ?, ?, '', ?)`,
         Number(user.lastInsertRowid),
         userId,
         mobile,
@@ -2694,6 +2735,7 @@ export async function importCustomers(formData: FormData) {
         invoiceTax.taxPercent,
         main.amount,
         main.cycle,
+        lineName,
       );
       leaveOverdueLineOn(Number(customer.lastInsertRowid));
       const placedPlans = new Set([`${main.planId}:${main.cycle}`]);
@@ -2763,11 +2805,15 @@ export async function importCustomers(formData: FormData) {
     for (const issue of issues) {
       run("INSERT INTO import_issues (batch_id, line, message) VALUES (?, ?, ?)", batchId, issue.line, issue.message);
     }
+    for (const change of changes) {
+      run("INSERT INTO import_issues (batch_id, line, message, kind) VALUES (?, ?, ?, 'change')", batchId, change.line, change.message);
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+  if (tellNetwork) await retryLines({ providerId: session.providerId });
   let welcomeFailed = 0;
   for (const welcome of welcomes) {
     const mail = welcomeMail({ ispName: session.brandName, email: welcome.email, password: welcome.password });
@@ -2784,7 +2830,7 @@ export async function importCustomers(formData: FormData) {
       ? ` ${after.catalog.label} holds ${limitLabel(after.customerCap)} subscribers and will not cover this book of ${after.customers}. Upgrade to ${planForBook(after.customers)}. The trial keeps every subscriber until ${formatDate(after.trial.ends)}.`
       : "";
   const upiNote = collectUpi ? ` UPI ${collectUpi} saved. Subscribers now see its QR code on their Pay page.` : "";
-  const summary = [`Imported ${imported}`, ...(updated ? [`Updated ${updated}`] : []), `Skipped ${issues.length}`].join(". ");
+  const summary = [`Imported ${imported}`, ...(updated ? [`Updated ${updated}`] : []), ...(unchanged ? [`${unchanged} already up to date`] : []), `Skipped ${issues.length}`].join(". ");
   const welcomeNote =
     welcomes.length === 0
       ? ""

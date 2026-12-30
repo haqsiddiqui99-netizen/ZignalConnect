@@ -50,8 +50,13 @@ export function lineStuck(person: Subscriber, today = todayISO()) {
   return person.line_error !== "" && !cutDue(person, today);
 }
 
+/** Whether this ISP has a router or RADIUS database connected. */
+export function hasBox(providerId: number) {
+  return lineBox(getProvider(providerId)) !== null;
+}
+
 export function listStuckLines(providerId: number) {
-  if (!lineBox(getProvider(providerId))) return [];
+  if (!hasBox(providerId)) return [];
   return many<Subscriber>(`${subscriberSelect} WHERE u.provider_id = ? AND c.line_error <> '' ORDER BY u.name`, providerId).filter((person) => lineStuck(person));
 }
 

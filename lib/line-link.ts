@@ -42,12 +42,16 @@ export function certFingerprint(cert: string) {
   return cert && cert !== VERIFIED ? crypto.createHash("sha256").update(Buffer.from(cert, "base64")).digest("hex") : "";
 }
 
+/** A PPPoE username that is safe to send to a router or a RADIUS database. */
+export const LINE_NAME = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
+export const LINE_NAME_RULE = "Use the PPPoE username from the router: letters, numbers, and . _ @ -.";
+
 export type LinePush = { state: "ok" | "warn" | "error"; detail: string };
 
 const WAIT_MS = 8000;
 
 export async function pushLine(box: LineBox, lineName: string, up: boolean): Promise<LinePush> {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/.test(lineName)) {
+  if (!LINE_NAME.test(lineName)) {
     return { state: "error", detail: "That PPPoE username cannot be sent to the network box." };
   }
   if (!box.host || !/^[A-Za-z0-9.-]{1,253}$/.test(box.host) || box.host.includes("..")) {

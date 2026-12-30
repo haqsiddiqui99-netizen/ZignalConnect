@@ -598,7 +598,7 @@ export function subscriberStatusCounts(providerId: number) {
   return counts;
 }
 
-export function listSubscribers(providerId: number, filters: { q?: string; status?: string; billing?: string; page?: number }) {
+export function listSubscribers(providerId: number, filters: { q?: string; status?: string; billing?: string; line?: string; page?: number }) {
   const today = todayISO();
   const where = ["u.provider_id = ?"];
   const params: Array<string | number> = [providerId];
@@ -613,6 +613,7 @@ export function listSubscribers(providerId: number, filters: { q?: string; statu
     where.push("c.status = ?");
     params.push(filters.status);
   }
+  if (filters.line === "none") where.push(NO_LINE_NAME);
   if (filters.billing === "overdue") {
     where.push("c.renew_date < ?");
     params.push(today);
@@ -651,6 +652,24 @@ export function userIdTaken(providerId: number, code: string, exceptCustomerId =
       exceptCustomerId,
     ),
   );
+}
+
+/** The other subscriber of this ISP who has this PPPoE username. Two with one name would be cut together. RADIUS ignores capitals. */
+export function lineNameOwner(providerId: number, lineName: string, exceptCustomerId = 0) {
+  return one<{ name: string }>(
+    `SELECT u.name FROM customers c JOIN users u ON u.id = c.user_id
+     WHERE u.provider_id = ? AND lower(c.line_name) = lower(?) AND c.id <> ?`,
+    providerId,
+    lineName,
+    exceptCustomerId,
+  );
+}
+
+const NO_LINE_NAME = "c.line_name = '' AND c.status <> 'write_off'";
+
+/** Subscribers the network box cannot be told about. */
+export function countNoLineName(providerId: number) {
+  return one<{ n: number }>(`SELECT COUNT(*) AS n FROM customers c JOIN users u ON u.id = c.user_id WHERE u.provider_id = ? AND ${NO_LINE_NAME}`, providerId)?.n ?? 0;
 }
 
 /** The next free amehta1-style user_id on this desk, from the subscriber's name or a typed base. */
@@ -955,8 +974,9 @@ export function getImportReport(providerId: number, batchId?: number, kind: "cus
         kind,
       );
   if (!batch) return null;
-  const issues = many<ImportIssue>("SELECT line, message FROM import_issues WHERE batch_id = ? ORDER BY line", batch.id);
-  return { batch, issues };
+  const issues = many<ImportIssue>("SELECT line, message FROM import_issues WHERE batch_id = ? AND kind = '' ORDER BY line", batch.id);
+  const changes = many<ImportIssue>("SELECT line, message FROM import_issues WHERE batch_id = ? AND kind = 'change' ORDER BY line, id", batch.id);
+  return { batch, issues, changes };
 }
 
 export function collectionReport(providerId: number) {

@@ -12,7 +12,7 @@ export const metadata = { title: "Subscribers" };
 export default async function CustomersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; status?: string; billing?: string; page?: string; error?: string; notice?: string }>;
+  searchParams: Promise<{ q?: string; status?: string; billing?: string; line?: string; page?: string; error?: string; notice?: string }>;
 }) {
   const session = await requireRole("admin");
   const params = await searchParams;
@@ -23,6 +23,7 @@ export default async function CustomersPage({
     q: params.q,
     status: params.status,
     billing: params.billing,
+    line: params.line,
     page: Number.isInteger(requested) ? requested : 1,
   });
 
@@ -31,6 +32,7 @@ export default async function CustomersPage({
     if (params.q) query.set("q", params.q);
     if (params.status) query.set("status", params.status);
     if (params.billing) query.set("billing", params.billing);
+    if (params.line) query.set("line", params.line);
     if (page > 1) query.set("page", String(page));
     const text = query.toString();
     return text ? `/provider/subscriber?${text}` : "/provider/subscriber";
@@ -60,7 +62,7 @@ export default async function CustomersPage({
       </header>
       <Banner error={params.error} notice={params.notice} />
       <section className="stats line" aria-label="Subscriber summary">
-        <FilterLink className={`stat${!params.status ? " on" : ""}`} href="/provider/subscriber">
+        <FilterLink className={`stat${!params.status && !params.line ? " on" : ""}`} href="/provider/subscriber">
           <span>All subscribers</span>
           <b>{deskTotal}</b>
         </FilterLink>
@@ -72,7 +74,7 @@ export default async function CustomersPage({
         ))}
       </section>
       <div className="subscriber-tools">
-        <FilterForm className="filters" key={[params.q, params.billing, params.status].join("|")}>
+        <FilterForm className="filters" key={[params.q, params.billing, params.status, params.line].join("|")}>
           <input name="q" placeholder="Name, user ID, mobile, city, email" defaultValue={params.q ?? ""} />
           <select name="billing" defaultValue={params.billing ?? ""}>
             <option value="">All billing</option>
@@ -86,6 +88,10 @@ export default async function CustomersPage({
                 {item.label}
               </option>
             ))}
+          </select>
+          <select name="line" defaultValue={params.line ?? ""} aria-label="PPPoE username">
+            <option value="">Any login</option>
+            <option value="none">No username</option>
           </select>
           <FilterButton>Filter</FilterButton>
           <FilterLink className="btn small" href="/provider/subscriber">

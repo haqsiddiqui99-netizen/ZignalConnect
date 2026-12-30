@@ -3,7 +3,7 @@ import { openBill } from "@/lib/balance";
 import { recordLineCut } from "@/lib/billing-history";
 import { many, one, run } from "@/lib/db";
 import { addDays, indiaTime, isDate, todayISO } from "@/lib/format";
-import { cutDue, pushCustomerLine, setLine } from "@/lib/line-sync";
+import { cutDue, hasBox, pushCustomerLine, setLine } from "@/lib/line-sync";
 import { getSubscriber, type Subscriber } from "@/lib/queries";
 
 export const PROMISE_WINDOW_DAYS = 14;
@@ -53,8 +53,10 @@ export async function cutUnpaidLines(at = Date.now()) {
     today,
     today,
   );
-  const keepFailure = (person: Subscriber, detail: string) => {
+  const keepReason = (person: Subscriber, detail: string) =>
     run("UPDATE customers SET cut_error = ?, cut_error_for = renew_date WHERE id = ? AND renew_date = ?", detail, person.id, person.renew_date);
+  const keepFailure = (person: Subscriber, detail: string) => {
+    keepReason(person, detail);
     result.failed += 1;
   };
   // A router that is down answers nobody. After a few misses in a row the rest of that desk waits for the next run.
@@ -63,6 +65,11 @@ export async function cutUnpaidLines(at = Date.now()) {
   for (const row of rows) {
     const person = getSubscriber(row.id, row.provider_id);
     if (!person || !cutDue(person, today) || upiWaiting(person.id) || openBill(person).balance <= 0) continue;
+    if (!person.line_name && hasBox(row.provider_id)) {
+      // Nobody can be told to cut it, so it must not look cut. The desk sees why, and nothing is wrong with the box.
+      keepReason(person, "No PPPoE username is saved for this subscriber, so the network cannot be told. Add it on Account, then Edit.");
+      continue;
+    }
     if ((misses.get(row.provider_id) ?? 0) >= 3) {
       keepFailure(person, "The network box did not accept the change for other lines, so this line was not tried.");
       continue;

@@ -515,6 +515,10 @@ function ensureReceiptSchema(db: DatabaseSync) {
   if (batchColumns.size > 0 && !batchColumns.has("updated")) {
     db.exec("ALTER TABLE import_batches ADD COLUMN updated INTEGER NOT NULL DEFAULT 0");
   }
+  // '' is a row that was skipped, 'change' is what a row changed.
+  if (!columnNames(db, "import_issues").has("kind")) {
+    db.exec("ALTER TABLE import_issues ADD COLUMN kind TEXT NOT NULL DEFAULT ''");
+  }
 
   const paymentColumns = columnNames(db, "payments");
   if (!paymentColumns.has("receipt_snapshot")) {
