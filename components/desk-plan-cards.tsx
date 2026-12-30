@@ -29,6 +29,8 @@ export function DeskPlanCards({
   isOwner,
   onTrial = false,
   daysLeft = 0,
+  payable = false,
+  paid = false,
 }: {
   currentPlan: ProductPlan;
   currentTerm?: BillTerm;
@@ -37,8 +39,12 @@ export function DeskPlanCards({
   isOwner: boolean;
   onTrial?: boolean;
   daysLeft?: number;
+  /** The current plan can be paid now: its fee is open, or its paid term ends soon. */
+  payable?: boolean;
+  paid?: boolean;
 }) {
   const [term, setTerm] = useState<BillTerm>(currentTerm);
+  const payNow = paid ? "Renew" : "Pay now";
   return (
     <>
       <BillTermChoice value={term} onChange={setTerm} />
@@ -47,7 +53,7 @@ export function DeskPlanCards({
           const item = CATALOG[plan];
           const samePlan = plan === currentPlan;
           const sameOffer = samePlan && term === currentTerm;
-          const payTrial = onTrial && sameOffer;
+          const payCurrent = payable && sameOffer;
           const tooSmall = customers > item.customers;
           const move = moveLabel(currentPlan, plan);
           return (
@@ -84,12 +90,12 @@ export function DeskPlanCards({
               </ul>
               {!isOwner ? null : tooSmall ? (
                 <p className="fine">This desk is larger than {item.label}.</p>
-              ) : sameOffer && !payTrial ? null : (
+              ) : sameOffer && !payCurrent ? null : (
                 <form action={openUpgradeCheckout}>
                   <input type="hidden" name="product_plan" value={plan} />
                   <input type="hidden" name="billing_term" value={term} />
                   <SubmitButton className="btn small" pendingLabel="Opening payment…">
-                    {payTrial ? "Pay now" : samePlan ? "Change term" : move}
+                    {payCurrent ? payNow : samePlan ? "Change term" : move}
                   </SubmitButton>
                 </form>
               )}
@@ -126,13 +132,13 @@ export function DeskPlanCards({
               <li key={feature.label}>{feature.label}</li>
             ))}
           </ul>
-          {isOwner && onTrial && planFamily(currentPlan) === "premium" && term === currentTerm ? (
+          {isOwner && payable && planFamily(currentPlan) === "premium" && term === currentTerm ? (
             <form action={openUpgradeCheckout}>
               <input type="hidden" name="product_plan" value="premium" />
               <input type="hidden" name="billing_term" value={term} />
               <input type="hidden" name="subscriber_base" value={subscriberBase} />
               <SubmitButton className="btn small" pendingLabel="Opening payment…">
-                Pay now
+                {payNow}
               </SubmitButton>
             </form>
           ) : isOwner && !(planFamily(currentPlan) === "premium" && term === currentTerm) ? (

@@ -1,5 +1,3 @@
-import { run, one } from "@/lib/db";
-import { nowStamp } from "@/lib/format";
 import type { GatewayPayment } from "@/lib/pay-instrument";
 import type { BillTerm, ProductPlan } from "@/lib/entitlements";
 
@@ -21,6 +19,9 @@ export type UpgradeOrder = {
   promo_off?: number;
   gateway_order_id?: string;
   gateway_payment_id?: string;
+  /** Set when this pays one open invoice, and not a plan. `invoice` is that invoice's amounts. */
+  desk_payment_id?: number;
+  invoice?: string;
 };
 
 export function orderPayable(order: { total: number; promo_off?: number }) {
@@ -51,18 +52,4 @@ export function collectSubscriberPayment(
   _payment: GatewayPayment & { amount: number },
 ): CheckoutResult {
   return { ok: false, reason: "gateway_required" };
-}
-
-export function markUpgradePaid(orderId: number) {
-  const order = one<UpgradeOrder>("SELECT * FROM upgrade_orders WHERE id = ?", orderId);
-  if (!order || order.status === "paid") return order ?? null;
-  run(
-    "UPDATE providers SET product_plan = ?, subscriber_base = ?, billing_term = ?, trial_ends = '' WHERE id = ?",
-    order.product_plan,
-    order.subscriber_base,
-    order.billing_term || "monthly",
-    order.provider_id,
-  );
-  run("UPDATE upgrade_orders SET status = 'paid', paid_at = ? WHERE id = ?", nowStamp(), orderId);
-  return one<UpgradeOrder>("SELECT * FROM upgrade_orders WHERE id = ?", orderId) ?? null;
 }

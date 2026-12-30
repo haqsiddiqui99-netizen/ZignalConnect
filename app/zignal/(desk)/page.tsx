@@ -1,8 +1,11 @@
 import { ProviderTable, type ProviderRow } from "@/components/provider-table";
 import { requireOperator } from "@/lib/auth";
 import { BILL_TERMS, CATALOG, isBillTerm, type ProductPlan } from "@/lib/entitlements";
-import { addMonths, daysUntil, formatClock, formatDate, formatInr, isDate, todayISO } from "@/lib/format";
+import { daysUntil, formatClock, formatDate, formatInr, isDate, todayISO } from "@/lib/format";
+import Link from "next/link";
+import { lateDeskFee, nextDeskFeeDate } from "@/lib/desk-billing";
 import { operatorDesk } from "@/lib/queries";
+import { listDeskCharges } from "@/lib/receipts";
 
 function trialText(ends: string) {
   if (!ends) return "—";
@@ -15,28 +18,20 @@ function isPlan(value: string): value is ProductPlan {
   return value in CATALOG;
 }
 
-function paymentDue(trialEnds: string, opened: string, term: string) {
-  const months = term === "yearly" ? 12 : term === "quarterly" ? 3 : 1;
-  const today = todayISO();
-  const trial = trialEnds.slice(0, 10);
-  if (trial && daysUntil(trial) >= 0) return trial;
-  let due = (trial || opened).slice(0, 10);
-  if (!due) return "";
-  for (let guard = 0; due < today && guard < 240; guard += 1) due = addMonths(due, months);
-  return due;
-}
-
 export const metadata = { title: "Providers" };
 
 export default async function OperatorHome() {
   await requireOperator();
   const desk = operatorDesk();
+  const charges = listDeskCharges();
+  const reported = charges.filter((charge) => charge.reported_at && !charge.paid_at).length;
+  const twice = charges.filter((charge) => charge.twice).length;
   const rows: ProviderRow[] = desk.providers.map((provider) => {
     const place = [provider.city, provider.state].filter(Boolean).join(", ");
     const termId = isBillTerm(provider.billing_term) ? provider.billing_term : "monthly";
     const term = BILL_TERMS.find((item) => item.id === termId)?.label ?? "Monthly";
     const plan = isPlan(provider.product_plan) ? CATALOG[provider.product_plan].label : provider.product_plan;
-    const cycleDue = provider.closed_at ? "" : paymentDue(provider.trial_ends, provider.created_at, termId);
+    const cycleDue = provider.closed_at ? "" : lateDeskFee(provider.id) || nextDeskFeeDate(provider);
     const promised = isDate(provider.promise_on) && provider.promise_on >= todayISO();
     const due = promised ? provider.promise_on : cycleDue;
     const desk = provider.closed_at
@@ -87,6 +82,16 @@ export default async function OperatorHome() {
           </p>
         </div>
       </header>
+      {reported > 0 ? (
+        <p className="banner info">
+          {reported} desk {reported === 1 ? "payment waits" : "payments wait"} for you to confirm. <Link href="/zignal/revenue">Show them</Link>
+        </p>
+      ) : null}
+      {twice > 0 ? (
+        <p className="banner info">
+          {twice} open {twice === 1 ? "invoice is" : "invoices are"} for days the ISP also paid online. <Link href="/zignal/revenue">Check them</Link>
+        </p>
+      ) : null}
       <section className="stats">
         <article className="stat">
           <span>Providers</span>

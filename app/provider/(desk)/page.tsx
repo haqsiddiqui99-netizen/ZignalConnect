@@ -19,7 +19,7 @@ import {
   listPlans,
   subscriberStatusCounts,
 } from "@/lib/queries";
-import { carriedOverflow, syncDeskOverflow } from "@/lib/receipts";
+import { carriedOverflow, syncDeskOverflow } from "@/lib/desk-billing";
 import { gstAdded, showsGst } from "@/lib/tax";
 import { DeskWelcome } from "@/components/desk-welcome";
 import { SubmitButton } from "@/components/submit-button";

@@ -1,8 +1,9 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { KeepForm } from "@/components/keep-form";
 import { FilterButton, FilterForm, FilterLink } from "@/components/filter-form";
-import { cancelDeskPromise, markAgentCommissionPaid, recordDeskPayment, saveDeskAgent, saveDeskPromise, sendDeskMail } from "@/lib/actions";
+import { cancelDeskPromise, markAgentCommissionPaid, confirmDeskPayment, saveDeskAgent, saveDeskPromise, sendDeskMail } from "@/lib/actions";
 import { agentCommission } from "@/lib/commission";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, LineId, StatusPill } from "@/components/ui";
@@ -13,8 +14,8 @@ import { formatClock, formatDate, formatInr, formatStamp, isDate, todayISO } fro
 import { LINE_STATUSES } from "@/lib/line-status";
 import { savedPaymentLine } from "@/lib/pay-instrument";
 import { promiseWindow, settleExpiredDeskPromises } from "@/lib/promise-pay";
-import { nextDeskFeeDate } from "@/lib/renewals";
-import { ensureDeskCharge } from "@/lib/receipts";
+import { DeskFeeFlags, deskFeeFor } from "@/components/desk-fee-table";
+import { ensureDeskCharge, lateDeskFee, nextDeskFeeDate } from "@/lib/desk-billing";
 import { gstAdded, gstIncluded, gstMode } from "@/lib/tax";
 import {
   collectLine,
@@ -60,16 +61,18 @@ function DeskBill({ bill }: { bill: ProviderDeskBill }) {
         </tbody>
       </table>
       <div className="invoice-totals">
-        <div>
-          <span>Sub total</span>
-          <span>{formatInr(charged.taxable, 2)}</span>
-        </div>
+        {bill.gst_mode === "none" ? null : (
+          <div>
+            <span>Sub total</span>
+            <span>{formatInr(charged.taxable, 2)}</span>
+          </div>
+        )}
         {bill.gst_mode === "igst" ? (
           <div>
             <span>IGST 18%</span>
             <span>{formatInr(charged.tax, 2)}</span>
           </div>
-        ) : (
+        ) : bill.gst_mode === "none" ? null : (
           <>
             <div>
               <span>CGST 9%</span>
@@ -168,7 +171,7 @@ function periodLabel(period: string) {
 
 function billLines(bill: ProviderDeskBill) {
   const month = periodLabel(bill.period);
-  const lines = [{ description: `${bill.plan_label} desk for ${month}`, amount: bill.plan_amount }];
+  const lines = !bill.term || bill.covers_to ? [{ description: `${bill.plan_label} desk ${bill.term ? `from ${deskFeeFor(bill)}` : `for ${month}`}`, amount: bill.plan_amount }] : [];
   if (bill.prior_overage > 0) lines.push({ description: "Subscriber overflow from the previous bill", amount: bill.prior_overage });
   if (bill.overage_amount > 0) lines.push({ description: `Subscriber overflow for ${month}`, amount: bill.overage_amount });
   if (bill.prior_staff_overage > 0) lines.push({ description: "Staff overflow from the previous bill", amount: bill.prior_staff_overage });
@@ -285,7 +288,7 @@ export default async function ProviderDeskPage({
   const invoiceView = query.view === "closed" ? "closed" : "open";
   const planId = isProductPlan(provider.product_plan) ? provider.product_plan : "pro";
   const termId = isBillTerm(provider.billing_term) ? provider.billing_term : "monthly";
-  const cycleDue = nextDeskFeeDate(provider.trial_ends, provider.created_at, termId);
+  const cycleDue = lateDeskFee(provider.id) || nextDeskFeeDate(provider);
   const promised = isDate(provider.promise_on) && provider.promise_on >= today;
   const paymentDue = promised ? provider.promise_on : cycleDue;
   const dates = promiseWindow(cycleDue || today, today);
@@ -359,7 +362,7 @@ export default async function ProviderDeskPage({
         <article className="card">
           <h2>Open invoice</h2>
           <p className="fine">
-            {isDate(paymentDue) ? `The desk fee is due ${formatDate(paymentDue)}.` : "This desk has no fee date yet."}{" "}
+            {isDate(paymentDue) ? `The desk fee ${paymentDue < today ? "was" : "is"} due ${formatDate(paymentDue)}.` : "This desk has no fee date yet."}{" "}
             {openBills.length === 0 && isDate(provider.trial_ends.slice(0, 10)) && provider.trial_ends.slice(0, 10) >= today
               ? "The invoice is written when the trial ends. No card is charged."
               : "Recording a payment does not charge a card."}
@@ -391,13 +394,15 @@ export default async function ProviderDeskPage({
             </div>
           ) : null}
           {openBills.map((bill) => (
-            <KeepForm key={`pay-${bill.id}`} action={recordDeskPayment} className="stack" style={{ marginTop: 16 }}>
+            <Fragment key={`pay-${bill.id}`}>
+            <DeskFeeFlags charge={bill} back={`/zignal/provider/${providerId}?tab=invoice`} />
+            <KeepForm key={bill.reported_at} action={confirmDeskPayment} className="stack" style={{ marginTop: 16 }}>
               <input type="hidden" name="desk_payment_id" value={bill.id} />
               <input type="hidden" name="return_to" value={`/zignal/provider/${providerId}?tab=invoice`} />
               <div className="row-2">
                 <label className="field">
-                  <span>Record payment for {periodLabel(bill.period)}</span>
-                  <select name="method" defaultValue="UPI">
+                  <span>Record payment for {deskFeeFor(bill)}</span>
+                  <select name="method" defaultValue={bill.reported_at ? bill.reported_method : "UPI"}>
                     <option>UPI</option>
                     <option>Bank transfer</option>
                     <option>Cash</option>
@@ -406,16 +411,19 @@ export default async function ProviderDeskPage({
                 </label>
                 <label className="field">
                   <span>Reference</span>
-                  <input name="reference" placeholder="UPI or bank reference" />
+                  <input name="reference" defaultValue={bill.reported_at ? bill.reported_reference : ""} placeholder="UPI or bank reference" />
                 </label>
               </div>
               <p className="fine">
-                {provider.agent_name
+                {!bill.covers_to
+                  ? "This invoice is for extra subscribers and staff, so it does not write a commission."
+                  : provider.agent_name
                   ? `Recording this payment writes ${formatInr(agentCommission(planId, termId, provider.agent_rate || 0))} for ${provider.agent_name}. One commission is written for each ${term?.label.toLowerCase() ?? "month"}.`
                   : "No sales agent is saved, so this payment will not write a commission."}
               </p>
               <SubmitButton pendingLabel="Saving…">Record payment</SubmitButton>
             </KeepForm>
+            </Fragment>
           ))}
           {!provider.closed_at && isDate(cycleDue) ? (
             <div className="promise-pay">

@@ -4,7 +4,9 @@ import { DeskFeeTable } from "@/components/desk-fee-table";
 import { RevenueChart } from "@/components/revenue-chart";
 import { addDays, addMonths, formatInr, formatStamp, isDate, todayISO } from "@/lib/format";
 import { listProviderPayments, operatorDesk, paymentYears, zignalRevenue } from "@/lib/queries";
-import { ensureDeskCharges, listDeskCharges } from "@/lib/receipts";
+import { Banner } from "@/components/ui";
+import { ensureDeskCharges } from "@/lib/desk-billing";
+import { listDeskCharges } from "@/lib/receipts";
 
 export const metadata = { title: "Revenue" };
 
@@ -38,7 +40,7 @@ function rangeFromQuery(query: { year?: string; month?: string; from?: string; t
 export default async function OperatorRevenue({
   searchParams,
 }: {
-  searchParams: Promise<{ year?: string; month?: string; from?: string; to?: string; sort?: string; dir?: string }>;
+  searchParams: Promise<{ year?: string; month?: string; from?: string; to?: string; sort?: string; dir?: string; error?: string; notice?: string }>;
 }) {
   await requireOperator();
   const query = await searchParams;
@@ -77,6 +79,7 @@ export default async function OperatorRevenue({
           </p>
         </div>
       </header>
+      <Banner error={query.error} notice={query.notice} />
       <section className="stats trio">
         <article className="stat">
           <span>This month</span>
@@ -137,7 +140,7 @@ export default async function OperatorRevenue({
         </p>
         <DeskFeeTable
           charges={deskFees}
-          canRecord
+          viewer="zignal"
           receiptBase="/zignal/receipt"
           empty="No desk fee has been issued yet."
         />

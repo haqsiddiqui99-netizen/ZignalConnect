@@ -2,9 +2,10 @@ import { billCycleLabel } from "@/lib/bill-cycle";
 import { closeCoveredBills } from "@/lib/advance";
 import { openBill } from "@/lib/balance";
 import { many, one, run } from "@/lib/db";
+import { ensureDeskCharges, nextDeskFeeDate } from "@/lib/desk-billing";
 import { listDues } from "@/lib/dues";
 import { BILL_TERMS, CATALOG, allows, isBillTerm, isProductPlan, termQuote, type BillTerm, type ProductPlan } from "@/lib/entitlements";
-import { addDays, addMonths, daysUntil, formatDate, formatInr, formatSpeed, isDate, nowStamp, reminderHours, todayISO } from "@/lib/format";
+import { addDays, daysUntil, formatDate, formatInr, formatSpeed, isDate, nowStamp, reminderHours, todayISO } from "@/lib/format";
 import { mailConfigured, renewalMail, sendMail, sendMailBatch, type MailJob } from "@/lib/mail";
 import { retryLines } from "@/lib/line-sync";
 import { cutUnpaidLines, settleExpiredDeskPromises, settleExpiredPromises } from "@/lib/promise-pay";
@@ -136,17 +137,6 @@ export async function issueRenewalReminders(providerId: number, at = Date.now())
   return { emailed, failed };
 }
 
-export function nextDeskFeeDate(trialEnds: string, opened: string, term: BillTerm) {
-  const months = term === "yearly" ? 12 : term === "quarterly" ? 3 : 1;
-  const today = todayISO();
-  const trial = trialEnds.slice(0, 10);
-  if (trial && daysUntil(trial) >= 0) return trial;
-  let due = (trial || opened).slice(0, 10);
-  if (!due) return "";
-  for (let guard = 0; due < today && guard < 240; guard += 1) due = addMonths(due, months);
-  return due;
-}
-
 export function postDeskWelcome(providerId: number, title: string, body: string) {
   if (one("SELECT id FROM desk_notices WHERE provider_id = ? AND stage = 'onboard'", providerId)) return;
   run(
@@ -170,7 +160,7 @@ export async function issueDeskFeeReminders(providerId: number, at = Date.now())
   if (!owner?.email) return { emailed: 0, failed: 0 };
   const plan: ProductPlan = isProductPlan(provider.product_plan) ? provider.product_plan : "pro";
   const term: BillTerm = isBillTerm(provider.billing_term) ? provider.billing_term : "monthly";
-  const cycleDue = nextDeskFeeDate(provider.trial_ends, provider.created_at, term);
+  const cycleDue = nextDeskFeeDate(provider);
   const dueOn = isDate(provider.promise_on) && provider.promise_on >= todayISO() ? provider.promise_on : cycleDue;
   if (!dueOn) return { emailed: 0, failed: 0 };
   const days = daysUntil(dueOn);
@@ -217,7 +207,7 @@ export async function sendDeskNote(providerId: number, title: string, body: stri
   if (!mailConfigured()) return { ok: false as const, detail: "Email is not connected yet, so the note was not sent." };
   const plan: ProductPlan = isProductPlan(provider.product_plan) ? provider.product_plan : "pro";
   const term: BillTerm = isBillTerm(provider.billing_term) ? provider.billing_term : "monthly";
-  const dueOn = nextDeskFeeDate(provider.trial_ends, provider.created_at, term);
+  const dueOn = nextDeskFeeDate(provider);
   const termLabel = BILL_TERMS.find((item) => item.id === term)?.label ?? "Monthly";
   const fields = {
     name: owner.name,
@@ -264,6 +254,7 @@ export async function runMorningReminders() {
   closeCoveredBills();
   settleExpiredPromises();
   settleExpiredDeskPromises();
+  ensureDeskCharges();
   const lines = await cutUnpaidLines();
   await retryLines();
   const providers = many<{ id: number; name: string; whatsapp_auto: number; product_plan: ProductPlan; closed_at: string }>(

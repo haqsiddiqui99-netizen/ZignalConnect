@@ -61,14 +61,13 @@ import {
   type BillCycle,
 } from "@/lib/bill-cycle";
 import { ADVANCE_METHOD, cleanGstin, gstAdded, gstMode, isGstin, isIndianState } from "@/lib/tax";
-import { collectSubscriberPayment, markUpgradePaid, orderPayable, promoOff, type UpgradeOrder } from "@/lib/checkout";
+import { collectSubscriberPayment, orderPayable, promoOff, type UpgradeOrder } from "@/lib/checkout";
 import { readGatewayPayment, savedPaymentLine } from "@/lib/pay-instrument";
-import { bookAgentCommission } from "@/lib/commission";
-import { syncDeskOverflow } from "@/lib/receipts";
+import { RENEW_DAYS, deskTerm, dropDoubleFee, lateDeskFee, markUpgradePaid, nextDeskFeeDate, openInvoiceOrder, payDeskInvoice, syncDeskOverflow } from "@/lib/desk-billing";
 import { accountUpdate, saveAccountUpdate } from "@/lib/import-account";
 import { MISS_LIMIT, hasBox, keepLineError, retryLines, setLine } from "@/lib/line-sync";
 import { promiseAllowed, promiseWindow, renewalAfterPayment } from "@/lib/promise-pay";
-import { nextDeskFeeDate, postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
+import { postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { billClock, blankChargeAmount, extraPlanSettlement, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { backUpNow } from "@/lib/backup";
@@ -3650,10 +3649,11 @@ export async function openUpgradeCheckout(formData: FormData) {
   }
   const currentTerm: BillTerm = usage.provider?.billing_term && isBillTerm(usage.provider.billing_term) ? usage.provider.billing_term : "monthly";
   const sameOffer = nextPlan === usage.plan && subscriberBase === usage.subscriberBase && term === currentTerm;
-  if (sameOffer && !usage.trial.active) {
-    go("/provider/upgrade", { error: "This desk is already on that plan." });
-  }
   const provider = usage.provider;
+  const paid = provider ? deskTerm(provider) : null;
+  if (sameOffer && paid && !paid.renewable) {
+    go("/provider/upgrade", { error: `This plan is paid until ${formatDate(paid.paidUntil)}. You can renew it in the last ${RENEW_DAYS} days.` });
+  }
   const platform = getPlatformProfile();
   const quote = termQuote(CATALOG[nextPlan].price, term);
   const amount = quote.due;
@@ -3686,6 +3686,7 @@ export async function applyUpgradePromo(formData: FormData) {
   if (!order || order.provider_id !== session.providerId) go("/provider/upgrade", { error: "That payment was not found." });
   if (!session.isOwner) go(`/provider/upgrade/pay/${id}/checkout`, { error: "Only the desk owner can pay for a plan." });
   if (order.status === "paid") redirect("/provider/upgrade");
+  if (order.desk_payment_id) go(`/provider/upgrade/pay/${id}/checkout`, { error: "A promo code works on a plan, not on an invoice." });
   const coupon = findPlanCoupon(readText(formData, "promo"));
   if (!coupon) go(`/provider/upgrade/pay/${id}/checkout`, { error: "That promo code is not active." });
   if (coupon.provider_id > 0 && coupon.provider_id !== order.provider_id) {
@@ -3719,7 +3720,7 @@ export async function clearUpgradePromo(formData: FormData) {
   const session = await requireRole("admin");
   const id = Number(readText(formData, "order_id"));
   const order = one<UpgradeOrder>("SELECT * FROM upgrade_orders WHERE id = ?", id);
-  if (!order || order.provider_id !== session.providerId || !session.isOwner) go("/provider/upgrade", { error: "That payment was not found." });
+  if (!order || order.provider_id !== session.providerId || !session.isOwner || order.desk_payment_id) go("/provider/upgrade", { error: "That payment was not found." });
   const restored = getPlatformProfile().gstin ? gstAdded(order.plan_amount) : { tax: 0, total: order.plan_amount };
   run(
     "UPDATE upgrade_orders SET promo_code = '', promo_off = 0, tax = ?, total = ? WHERE id = ?",
@@ -3822,23 +3823,6 @@ export async function payUpgrade(formData: FormData) {
   markUpgradePaid(order.id);
   refresh();
   redirect("/provider/upgrade?notice=Plan%20updated.");
-}
-
-export async function changeProductPlan(formData: FormData) {
-  const session = await requireRole("admin");
-  if (!session.isOwner) go("/provider/upgrade", { error: "Only the desk owner can change the plan." });
-  const nextPlan = readText(formData, "product_plan");
-  if (!isProductPlan(nextPlan)) go("/provider/upgrade", { error: "Choose Pro, Ultra, or a Premium tier." });
-  const usage = getUsage(session.providerId);
-  const nextCustomers = customerLimit(nextPlan);
-  if (usage.customers > nextCustomers) {
-    go("/provider/upgrade", {
-      error: `${CATALOG[nextPlan].label} holds ${limitLabel(nextCustomers)} customers. This desk has ${usage.customers}.`,
-    });
-  }
-  run("UPDATE providers SET product_plan = ? WHERE id = ?", nextPlan, session.providerId);
-  refresh();
-  go("/provider/upgrade", { notice: `This desk is now on ${CATALOG[nextPlan].label}.` });
 }
 
 const COMPLAINT_CATEGORIES = ["no_internet", "slow", "drops", "other"] as const;
@@ -4094,8 +4078,7 @@ export async function saveDeskPromise(formData: FormData) {
   const back = `/zignal/provider/${id}?tab=invoice`;
   const provider = Number.isInteger(id) ? getProvider(id) : undefined;
   if (!provider || provider.closed_at) go(back, { error: "That desk is closed." });
-  const term: BillTerm = isBillTerm(provider.billing_term) ? provider.billing_term : "monthly";
-  const dueOn = nextDeskFeeDate(provider.trial_ends, provider.created_at, term);
+  const dueOn = lateDeskFee(id) || nextDeskFeeDate(provider);
   if (!isDate(dueOn)) go(back, { error: "This desk has no fee date yet." });
   const date = readText(formData, "promise_on");
   const window = promiseWindow(dueOn, todayISO());
@@ -4104,7 +4087,7 @@ export async function saveDeskPromise(formData: FormData) {
   }
   run("UPDATE providers SET promise_on = ? WHERE id = ?", date, id);
   refresh();
-  go(back, { notice: `Promise saved. Pay by ${formatDate(date)}. The next desk fee stays on ${formatDate(dueOn)}.` });
+  go(back, { notice: `Promise saved. Pay by ${formatDate(date)}. The desk fee date stays ${formatDate(dueOn)}.` });
 }
 
 export async function cancelDeskPromise(formData: FormData) {
@@ -4118,48 +4101,89 @@ export async function cancelDeskPromise(formData: FormData) {
   go(back, { notice: "Promise removed. The desk fee date is unchanged." });
 }
 
-export async function recordDeskPayment(formData: FormData) {
-  const session = await getSession();
-  if (!session) redirect("/");
+const DESK_FEE_METHODS = ["UPI", "Bank transfer", "Cash", "Other"];
+
+function deskFeeBack(formData: FormData) {
   const requested = readText(formData, "return_to");
-  const operatorBack = /^\/zignal\/provider\/\d+(\?[A-Za-z0-9_=&-]*)?$/.test(requested) ? requested : "/zignal/revenue";
-  const back = session.kind === "operator" ? operatorBack : "/provider/revenue";
-  const id = Number(formData.get("desk_payment_id"));
-  const receipt =
-    session.kind === "operator" ? `/zignal/receipt/${id}` : `/provider/receipt/desk/${id}`;
+  return /^\/zignal\/provider\/\d+(\?[A-Za-z0-9_=&-]*)?$/.test(requested) ? requested : "/zignal/revenue";
+}
+
+type OpenDeskFee = { id: number; provider_id: number; paid_at: string; voided_at: string; reported_at: string };
+
+function deskFee(formData: FormData) {
+  return one<OpenDeskFee>("SELECT id, provider_id, paid_at, voided_at, reported_at FROM desk_payments WHERE id = ?", Number(formData.get("desk_payment_id")));
+}
+
+/** Zignal records money it has received from an ISP. */
+export async function confirmDeskPayment(formData: FormData) {
+  await requireOperator();
+  const back = deskFeeBack(formData);
   const method = readText(formData, "method");
   const reference = readText(formData, "reference") || makeRef();
-  const methods = ["UPI", "Bank transfer", "Cash", "Other"];
-  const row = one<{ id: number; provider_id: number; paid_at: string; period: string }>(
-    "SELECT id, provider_id, paid_at, period FROM desk_payments WHERE id = ?",
-    id,
-  );
-  if (!row) go(back, { error: "That desk fee was not found." });
-  if (session.kind === "operator") {
-    /* Zignal records the fee a provider paid */
-  } else if (!session.isOwner || session.role !== "admin" || session.providerId !== row.provider_id) {
-    go(back, { error: "Only the desk owner can record a payment to Zignal." });
-  }
-  if (!methods.includes(method)) go(back, { error: "Choose how this desk fee was paid." });
+  const row = deskFee(formData);
+  if (!row || row.voided_at) go(back, { error: "That desk fee was not found." });
+  if (!DESK_FEE_METHODS.includes(method)) go(back, { error: "Choose how this desk fee was paid." });
   if (reference.length > 80) go(back, { error: "Keep the reference short." });
-  if (row.paid_at) go(receipt);
-  run("UPDATE desk_payments SET method = ?, reference = ?, paid_at = ? WHERE id = ?", method, reference, nowStamp(), id);
-  run("UPDATE providers SET promise_on = '' WHERE id = ?", row.provider_id);
-  const desk = getProvider(row.provider_id);
-  if (desk) {
-    const term: BillTerm = isBillTerm(desk.billing_term) ? desk.billing_term : "monthly";
-    bookAgentCommission({
-      providerId: desk.id,
-      deskPaymentId: row.id,
-      period: row.period,
-      plan: desk.product_plan,
-      term,
-      agentName: desk.agent_name || "",
-      agentRate: Number(desk.agent_rate) || 0,
-    });
-  }
+  if (!row.paid_at) payDeskInvoice(row.id, method, reference);
   refresh();
-  go(receipt);
+  go(`/zignal/receipt/${row.id}`);
+}
+
+/** An ISP says it has paid outside the app. It counts once Zignal has checked that the money arrived. */
+export async function reportDeskPayment(formData: FormData) {
+  const session = await requireRole("admin");
+  const back = "/provider/revenue";
+  if (!session.isOwner) go(back, { error: "Only the desk owner can report a payment to Zignal." });
+  const method = readText(formData, "method");
+  const reference = readText(formData, "reference");
+  const row = deskFee(formData);
+  if (!row || row.voided_at || row.provider_id !== session.providerId) go(back, { error: "That desk fee was not found." });
+  if (!DESK_FEE_METHODS.includes(method)) go(back, { error: "Choose how this desk fee was paid." });
+  if (!reference && method !== "Cash") go(back, { error: "Enter the UPI or bank reference, so Zignal can find the payment." });
+  if (reference.length > 80) go(back, { error: "Keep the reference short." });
+  if (row.paid_at) go(back, { notice: "This invoice is already paid." });
+  run(
+    "UPDATE desk_payments SET reported_at = ?, reported_method = ?, reported_reference = ?, report_note = '' WHERE id = ? AND paid_at = ''",
+    nowStamp(),
+    method,
+    reference,
+    row.id,
+  );
+  refresh();
+  go(back, { notice: "Zignal will check the payment. The receipt is ready once it is confirmed." });
+}
+
+export async function rejectDeskPayment(formData: FormData) {
+  await requireOperator();
+  const back = deskFeeBack(formData);
+  const row = deskFee(formData);
+  if (!row || row.paid_at || !row.reported_at) go(back, { error: "There is no reported payment on that invoice." });
+  run(
+    "UPDATE desk_payments SET reported_at = '', report_note = ? WHERE id = ?",
+    `Zignal did not find the payment you reported on ${formatDate(row.reported_at.slice(0, 10))}. Check the reference and send it again.`,
+    row.id,
+  );
+  refresh();
+  go(back, { notice: "The invoice is open again. The ISP sees that the payment was not found." });
+}
+
+/** For invoices written before online payments closed them. */
+export async function dropDoubleDeskFee(formData: FormData) {
+  await requireOperator();
+  const back = deskFeeBack(formData);
+  const dropped = dropDoubleFee(Number(formData.get("desk_payment_id")));
+  if (!dropped) go(back, { error: "That invoice is not for days that were also paid online." });
+  refresh();
+  go(back, { notice: dropped.left > 0 ? "The plan fee was taken off. The invoice is now for extra subscribers and staff only." : "The invoice was cancelled. The days were already paid online." });
+}
+
+export async function payInvoiceOnline(formData: FormData) {
+  const session = await requireRole("admin");
+  const back = "/provider/revenue";
+  if (!session.isOwner) go(back, { error: "Only the desk owner can pay Zignal." });
+  const order = openInvoiceOrder(Number(formData.get("desk_payment_id")), session.providerId);
+  if (!order) go(back, { error: "That invoice is not open any more." });
+  redirect(`/provider/upgrade/pay/${order}/checkout`);
 }
 
 export async function saveDeskAgent(formData: FormData) {

@@ -5,7 +5,10 @@ import { DeskFeeTable } from "@/components/desk-fee-table";
 import { RevenueChart } from "@/components/revenue-chart";
 import { addDays, addMonths, formatInr, formatStamp, isDate, monthBounds, todayISO } from "@/lib/format";
 import { getUsage, listPayments, paymentYears, providerRevenue } from "@/lib/queries";
-import { ensureDeskCharges, listDeskCharges } from "@/lib/receipts";
+import { Banner } from "@/components/ui";
+import { ensureDeskCharges } from "@/lib/desk-billing";
+import { razorpayConfigured } from "@/lib/razorpay";
+import { listDeskCharges } from "@/lib/receipts";
 
 export const metadata = { title: "Revenue" };
 
@@ -40,7 +43,7 @@ function rangeFromQuery(query: { year?: string; month?: string; from?: string; t
 export default async function PaymentsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ year?: string; month?: string; from?: string; to?: string; sort?: string; dir?: string }>;
+  searchParams: Promise<{ year?: string; month?: string; from?: string; to?: string; sort?: string; dir?: string; error?: string; notice?: string }>;
 }) {
   const session = await requireRole("admin");
   const query = await searchParams;
@@ -82,6 +85,7 @@ export default async function PaymentsPage({
           </p>
         </div>
       </header>
+      <Banner error={query.error} notice={query.notice} />
       <FilterForm className="filters labeled" action="/provider/revenue" key={[query.year, query.month, query.from, query.to].join("|")}>
         <label className="field">
           <span>Year</span>
@@ -203,12 +207,13 @@ export default async function PaymentsPage({
       <article className="card">
         <h2>Paid to Zignal</h2>
         <p className="fine">
-          The monthly desk fee for this ISP. GST is added on top of that fee when Zignal has a GSTIN. Recording a payment does not charge a
-          card.
+          The desk fee for each term you choose, and extra subscribers and staff by the month. GST is added on top when Zignal has a GSTIN. If you
+          pay by UPI or bank transfer, send the reference here and Zignal confirms it.
         </p>
         <DeskFeeTable
           charges={deskFees}
-          canRecord={session.isOwner}
+          viewer={session.isOwner ? "owner" : "staff"}
+          online={razorpayConfigured()}
           receiptBase="/provider/receipt/desk"
           empty={
             usage.trial.active

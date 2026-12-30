@@ -1,6 +1,7 @@
 import crypto from "crypto";
-import { markUpgradePaid, orderPayable, type UpgradeOrder } from "@/lib/checkout";
+import { orderPayable, type UpgradeOrder } from "@/lib/checkout";
 import { one, run } from "@/lib/db";
+import { markUpgradePaid } from "@/lib/desk-billing";
 
 const API = "https://api.razorpay.com/v1";
 
@@ -133,7 +134,7 @@ export async function settleUpgradePayment(paymentId: string): Promise<SettleRes
     console.error(`razorpay payment ${payment.id} is short for upgrade order ${order.id}`);
     return { ok: false, error: "The amount paid is less than the amount due. Please contact Zignal support." };
   }
-  const paid = markUpgradePaid(order.id);
+  const paid = markUpgradePaid(order.id, payment.id);
   if (!paid) return { ok: false, error: "That payment was not found." };
   run("UPDATE upgrade_orders SET gateway_payment_id = ? WHERE id = ? AND gateway_payment_id = ''", payment.id, order.id);
   return { ok: true, order: paid, already: false };

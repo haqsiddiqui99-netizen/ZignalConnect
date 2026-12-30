@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 16;
+const SCHEMA = 17;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -776,6 +776,87 @@ function ensureReceiptSchema(db: DatabaseSync) {
       deactivated_at TEXT NOT NULL DEFAULT ''
     );
   `);
+  ensureDeskTerms(db);
+}
+
+/**
+ * Desk fees with the days they are for, and plans paid online in the same list.
+ * Older invoices were one a calendar month. Each gets the month from the ISP's own fee day, and its amounts stay as they were.
+ */
+function ensureDeskTerms(db: DatabaseSync) {
+  if (columnNames(db, "desk_payments").has("covers_from")) return;
+  const orderColumns = columnNames(db, "upgrade_orders");
+  db.exec("BEGIN");
+  try {
+    for (const name of ["gateway_order_id", "gateway_payment_id", "invoice"]) {
+      if (!orderColumns.has(name)) db.exec(`ALTER TABLE upgrade_orders ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
+    }
+    db.exec("ALTER TABLE upgrade_orders ADD COLUMN desk_payment_id INTEGER NOT NULL DEFAULT 0");
+    // One row a month was a rule of the table itself, so the table is written again without it.
+    const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'desk_payments'").get() as { sql: string };
+    db.exec(sql.replace(/desk_payments/, "desk_payments_next").replace(/,\s*UNIQUE\s*\(provider_id, period\)/, ""));
+    db.exec("INSERT INTO desk_payments_next SELECT * FROM desk_payments");
+    db.exec("DROP TABLE desk_payments");
+    db.exec("ALTER TABLE desk_payments_next RENAME TO desk_payments");
+    for (const name of ["covers_from", "covers_to", "term", "ended_on", "voided_at", "reported_at", "reported_method", "reported_reference", "report_note"]) {
+      db.exec(`ALTER TABLE desk_payments ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
+    }
+    db.exec("ALTER TABLE desk_payments ADD COLUMN order_id INTEGER NOT NULL DEFAULT 0");
+    db.exec("CREATE UNIQUE INDEX idx_desk_payments_month ON desk_payments(provider_id, period) WHERE order_id = 0");
+    db.exec("CREATE UNIQUE INDEX idx_desk_payments_order ON desk_payments(order_id) WHERE order_id > 0");
+
+    const invoices = db
+      .prepare("SELECT d.id, d.period, substr(CASE WHEN p.trial_ends <> '' THEN p.trial_ends ELSE p.created_at END, 9, 2) AS day FROM desk_payments d JOIN providers p ON p.id = d.provider_id")
+      .all() as { id: number; period: string; day: string }[];
+    const cover = db.prepare("UPDATE desk_payments SET covers_from = ?, covers_to = ? WHERE id = ?");
+    for (const row of invoices) {
+      const offset = Math.max(1, Number(row.day) || 1) - 1;
+      const next = addMonths(`${row.period}-01`, 1);
+      const lastOf = (month: string) => addDays(addMonths(month, 1), -1);
+      const on = (month: string) => (addDays(month, offset) > lastOf(month) ? lastOf(month) : addDays(month, offset));
+      cover.run(on(`${row.period}-01`), on(next), row.id);
+    }
+
+    const orders = db.prepare("SELECT * FROM upgrade_orders WHERE status = 'paid' AND paid_at <> '' ORDER BY provider_id, paid_at, id").all() as {
+      id: number;
+      provider_id: number;
+      plan_label: string;
+      plan_amount: number;
+      promo_off: number;
+      tax: number;
+      total: number;
+      gst_mode: string;
+      paid_at: string;
+      billing_term: string;
+      gateway_payment_id: string;
+    }[];
+    const save = db.prepare(
+      `INSERT INTO desk_payments (
+         provider_id, period, plan_label, plan_amount, overage_amount, taxable, tax, total, gst_mode,
+         seller_name, seller_gstin, seller_address, seller_city, seller_state, seller_phone, seller_email,
+         buyer_name, buyer_gstin, buyer_address, buyer_city, buyer_state, buyer_phone,
+         method, reference, paid_at, issued_at, covers_from, covers_to, ended_on, term, order_id)
+       SELECT p.id, ?, ?, ?, 0, ?, ?, ?, ?, z.legal_name, CASE WHEN ? = 'none' THEN '' ELSE z.gstin END, z.address, z.city, z.state, z.phone, z.email,
+              p.name, p.gstin, p.address, p.city, p.state, p.support_phone, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       FROM providers p, platform_profile z WHERE p.id = ? AND z.id = 1`,
+    );
+    orders.forEach((order, index) => {
+      const from = order.paid_at.slice(0, 10);
+      const to = addMonths(from, order.billing_term === "yearly" ? 12 : order.billing_term === "quarterly" ? 3 : 1);
+      const later = orders[index + 1]?.provider_id === order.provider_id ? orders[index + 1].paid_at.slice(0, 10) : "";
+      const net = Math.max(0, order.plan_amount - order.promo_off);
+      const total = Math.max(0, order.total - order.promo_off);
+      save.run(
+        from.slice(0, 7), order.plan_label, net, net, order.tax, total, order.gst_mode, order.gst_mode,
+        total > 0 ? "Razorpay" : "Promo", order.gateway_payment_id, order.paid_at, order.paid_at,
+        from, to, later && later < to ? later : "", order.billing_term, order.id, order.provider_id,
+      );
+    });
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 function ensureLineStatuses(db: DatabaseSync) {

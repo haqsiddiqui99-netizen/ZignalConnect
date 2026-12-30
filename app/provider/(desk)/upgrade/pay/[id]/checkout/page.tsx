@@ -30,18 +30,19 @@ export default async function UpgradeCheckoutPage({
   const plan = CATALOG[order.product_plan];
   const payable = orderPayable(order);
   const notice = query.notice;
+  const invoice = Boolean(order.desk_payment_id);
 
   return (
     <>
       <header className="page-head">
         <div>
           <div className="head-line">
-            <Link className="btn small" href={`/provider/upgrade/pay/${order.id}`}>
-              ← Plan payment
+            <Link className="btn small" href={invoice ? "/provider/revenue" : `/provider/upgrade/pay/${order.id}`}>
+              ← {invoice ? "Revenue" : "Plan payment"}
             </Link>
             <h1>Pay {order.plan_label}</h1>
           </div>
-          <p>Pay securely with Razorpay. The plan stays as it is until the payment is confirmed.</p>
+          <p>Pay securely with Razorpay. {invoice ? "The invoice is marked paid as soon as the payment is confirmed." : "The plan stays as it is until the payment is confirmed."}</p>
         </div>
       </header>
       <Banner error={query.error} notice={notice} />
@@ -50,10 +51,9 @@ export default async function UpgradeCheckoutPage({
           <span className="pay-kicker">Amount due</span>
           <p className="pay-amount">{formatInr(payable)}</p>
           <p className="pay-sub">
-            {formatInr(order.plan_amount)} plan
-            {order.tax > 0 ? ` · GST ${formatInr(order.tax)} on top` : " · + GST applicable"}
-            {" · "}
-            up to {limitLabel(plan.customers)} subscribers
+            {formatInr(order.plan_amount)} {invoice ? "invoice" : "plan"}
+            {order.tax > 0 ? ` · GST ${formatInr(order.tax)} on top` : invoice ? "" : " · + GST applicable"}
+            {invoice ? "" : ` · up to ${limitLabel(plan.customers)} subscribers`}
           </p>
           {order.promo_off ? (
             <div className="pay-chip">
@@ -79,18 +79,18 @@ export default async function UpgradeCheckoutPage({
           <div className="pay-body">
             <p className="pay-note">
               {payable > 0
-                ? "Pay with UPI, card, net banking or wallet in the secure Razorpay window. Your plan updates as soon as the payment is confirmed."
+                ? "Pay with UPI, card, net banking or wallet in the secure Razorpay window. The receipt is ready as soon as the payment is confirmed."
                 : "This payment is fully covered by the promo. Confirm to move the desk onto the plan."}
             </p>
             <KeepForm action={payable > 0 ? applyUpgradePromo : payUpgrade} actions={{ promo: applyUpgradePromo }} className="pay-form">
               <input type="hidden" name="order_id" value={order.id} />
-              <AddPromo code={order.promo_code || ""} />
+              {invoice ? null : <AddPromo code={order.promo_code || ""} />}
               {payable > 0 ? (
                 <RazorpayPay
                   orderId={order.id}
                   amountLabel={formatInr(payable)}
                   ready={razorpayConfigured()}
-                  doneHref="/provider/upgrade?notice=Plan%20updated."
+                  doneHref={invoice ? "/provider/revenue?notice=Invoice%20paid.%20Its%20receipt%20is%20below." : "/provider/upgrade?notice=Plan%20paid.%20The%20receipt%20is%20under%20Revenue."}
                 />
               ) : (
                 <SubmitButton className="btn primary pay-submit" pendingLabel="Updating the plan…">

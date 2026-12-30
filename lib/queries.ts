@@ -855,6 +855,13 @@ export function listDeskNotices(providerId: number) {
   );
 }
 
+/** An open invoice for days that an online payment has paid for. From before online payments closed invoices. `d` is the invoice. */
+export const PAID_ONLINE_TOO = `(d.paid_at = '' AND d.voided_at = '' AND d.covers_to <> '' AND EXISTS (
+  SELECT 1 FROM desk_payments o
+  WHERE o.provider_id = d.provider_id AND o.order_id > 0 AND o.paid_at <> ''
+    AND d.covers_from < COALESCE(NULLIF(o.ended_on, ''), o.covers_to) AND d.covers_to > o.covers_from
+))`;
+
 export type ProviderDeskBill = {
   id: number;
   period: string;
@@ -872,14 +879,22 @@ export type ProviderDeskBill = {
   method: string;
   reference: string;
   issued_at: string;
+  covers_from: string;
+  covers_to: string;
+  term: string;
+  reported_at: string;
+  reported_method: string;
+  reported_reference: string;
+  twice: number;
 };
 
 export function listProviderDeskBills(providerId: number) {
   return many<ProviderDeskBill>(
     `SELECT id, period, plan_label, plan_amount, overage_amount, prior_overage, staff_overage_amount, prior_staff_overage,
-            taxable, tax, total, gst_mode, paid_at, method, reference, issued_at
-     FROM desk_payments
-     WHERE provider_id = ?
+            taxable, tax, total, gst_mode, paid_at, method, reference, issued_at,
+            covers_from, covers_to, term, reported_at, reported_method, reported_reference, ${PAID_ONLINE_TOO} AS twice
+     FROM desk_payments d
+     WHERE provider_id = ? AND voided_at = ''
      ORDER BY period DESC, id DESC`,
     providerId,
   );

@@ -1,8 +1,7 @@
 import { many, one, run } from "@/lib/db";
-import { CATALOG, isProductPlan } from "@/lib/entitlements";
-import { formatDate, formatInr, formatStamp, nowStamp, todayISO } from "@/lib/format";
-import { getPlatformProfile, getProvider, getUsage, trialStatus } from "@/lib/queries";
-import { PAID_AHEAD, RECEIVED_EARLIER, closedInvoiceView, gstAdded, gstIncluded, gstMode, paise, showsGst, type BillLine } from "@/lib/tax";
+import { PAID_ONLINE_TOO } from "@/lib/queries";
+import { formatDate, formatInr, formatStamp } from "@/lib/format";
+import { PAID_AHEAD, RECEIVED_EARLIER, closedInvoiceView, gstIncluded, paise, showsGst, type BillLine } from "@/lib/tax";
 import type { ReceiptDoc } from "@/components/receipt-sheet";
 
 export type DeskCharge = {
@@ -15,6 +14,18 @@ export type DeskCharge = {
   paid_at: string;
   method: string;
   reference: string;
+  /** The days a plan fee is for. Empty on an invoice for extra subscribers and staff only. */
+  covers_from: string;
+  covers_to: string;
+  /** Empty on invoices from before terms were kept. */
+  term: string;
+  /** Set while the ISP says it has paid and Zignal has not confirmed it. */
+  reported_at: string;
+  reported_method: string;
+  reported_reference: string;
+  report_note: string;
+  /** 1 when the same days were also paid online. */
+  twice: number;
 };
 
 type Party = {
@@ -268,20 +279,11 @@ type DeskRow = {
   prior_period: string;
   staff_overage_amount: number;
   prior_staff_overage: number;
-};
-
-type DeskBillRow = {
-  id: number;
-  paid_at: string;
-  overage_amount: number;
-  unbilled_overage: number;
-  unbilled_carried: number;
-  prior_overage: number;
-  prior_period: string;
-  staff_overage_amount: number;
-  unbilled_staff: number;
-  prior_staff_overage: number;
-  period: string;
+  covers_from: string;
+  covers_to: string;
+  term: string;
+  voided_at: string;
+  reported_at: string;
 };
 
 function previousPeriod(period: string) {
@@ -290,20 +292,15 @@ function previousPeriod(period: string) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
-function deskPayment(providerId: number, period: string) {
-  return one<DeskBillRow>(
-    `SELECT id, paid_at, overage_amount, unbilled_overage, unbilled_carried, prior_overage, prior_period,
-            staff_overage_amount, unbilled_staff, prior_staff_overage, period
-     FROM desk_payments WHERE provider_id = ? AND period = ?`,
-    providerId,
-    period,
-  );
-}
-
 function buildDesk(row: DeskRow): ReceiptDoc {
   const paid = Boolean(row.paid_at);
   const month = monthYear(row.period);
-  const lines = [{ description: `${row.plan_label} desk for ${month}`, sac: "998315", amount: row.plan_amount }];
+  const lines: ReceiptDoc["lines"] = [];
+  // Invoices from before terms were kept name the month only.
+  if (!row.term) lines.push({ description: `${row.plan_label} desk for ${month}`, sac: "998315", amount: row.plan_amount });
+  else if (row.covers_to) {
+    lines.push({ description: `${row.plan_label} desk, ${formatDate(row.covers_from)} to ${formatDate(row.covers_to)}`, sac: "998315", amount: row.plan_amount });
+  }
   if (row.prior_overage > 0) {
     const priorMonth = monthYear(row.prior_period || previousPeriod(row.period));
     lines.push({ description: `Subscriber overflow for ${priorMonth}`, sac: "998315", amount: row.prior_overage });
@@ -326,7 +323,7 @@ function buildDesk(row: DeskRow): ReceiptDoc {
   const cgst = row.gst_mode === "cgst" ? included.cgst : 0;
   return {
     title: paid ? "Payment receipt" : row.gst_mode === "none" ? "Invoice" : "Tax invoice",
-    status: paid ? "Paid" : "Not collected",
+    status: paid ? "Paid" : row.voided_at ? "Cancelled" : row.reported_at ? "Waiting for confirmation" : "Not collected",
     number: receiptNumber("DR", row.id),
     when: formatStamp(paid ? row.paid_at : row.issued_at),
     logo: "Z",
@@ -362,7 +359,7 @@ function buildDesk(row: DeskRow): ReceiptDoc {
     method: row.method,
     reference: row.reference,
     period: month,
-    note: paid ? "" : "The monthly desk fee is on this ledger. A card charge is not connected.",
+    note: paid ? "" : row.voided_at ? "This invoice was cancelled. Nothing is owed on it." : "Pay it from the Revenue page of the desk.",
   };
 }
 
@@ -375,157 +372,12 @@ export function deskDocument(id: number, viewer: { kind: "operator" } | { kind: 
 
 export function listDeskCharges(providerId?: number) {
   return many<DeskCharge>(
-    `SELECT d.id, d.provider_id, pr.name AS provider_name, d.period, d.plan_label, d.total, d.paid_at, d.method, d.reference
+    `SELECT d.id, d.provider_id, pr.name AS provider_name, d.period, d.plan_label, d.total, d.paid_at, d.method, d.reference,
+            d.covers_from, d.covers_to, d.term, d.reported_at, d.reported_method, d.reported_reference, d.report_note, ${PAID_ONLINE_TOO} AS twice
      FROM desk_payments d
      JOIN providers pr ON pr.id = d.provider_id
-     ${providerId ? "WHERE d.provider_id = ?" : ""}
-     ORDER BY d.period DESC, pr.name`,
+     WHERE d.voided_at = '' ${providerId ? "AND d.provider_id = ?" : ""}
+     ORDER BY d.period DESC, pr.name, d.id DESC`,
     ...(providerId ? [providerId] : []),
   );
-}
-
-function priorOverflow(providerId: number, period: string) {
-  const previous = deskPayment(providerId, previousPeriod(period));
-  if (!previous?.paid_at || previous.unbilled_carried) return null;
-  if (previous.unbilled_overage <= 0 && previous.unbilled_staff <= 0) return null;
-  return previous;
-}
-
-function writeOpenDeskCharge(
-  provider: NonNullable<ReturnType<typeof getProvider>>,
-  existing: DeskBillRow | undefined,
-  currentOverage: number,
-  currentStaff: number,
-) {
-  const plan = provider.product_plan && isProductPlan(provider.product_plan) ? provider.product_plan : "pro";
-  const catalog = CATALOG[plan];
-  const period = todayISO().slice(0, 7);
-  const brought = priorOverflow(provider.id, period);
-  const priorOverage = existing && existing.prior_overage > 0 ? existing.prior_overage : (brought?.unbilled_overage ?? 0);
-  const priorStaff = existing && existing.prior_staff_overage > 0 ? existing.prior_staff_overage : (brought?.unbilled_staff ?? 0);
-  const priorPeriod = existing?.prior_period ? existing.prior_period : (brought?.period ?? "");
-  const gross = catalog.price + currentOverage + priorOverage + currentStaff + priorStaff;
-  const seller = getPlatformProfile();
-  const charged = seller.gstin ? gstAdded(gross) : { taxable: gross, tax: 0, total: gross };
-  const mode = seller.gstin ? gstMode(seller.state, provider.state) : "none";
-  const values = [
-    catalog.label,
-    catalog.price,
-    currentOverage,
-    priorOverage,
-    priorPeriod,
-    currentStaff,
-    priorStaff,
-    charged.taxable,
-    charged.tax,
-    charged.total,
-    mode,
-    seller.legal_name,
-    seller.gstin,
-    seller.address,
-    seller.city,
-    seller.state,
-    seller.phone,
-    seller.email,
-    provider.name,
-    provider.gstin,
-    provider.address,
-    provider.city,
-    provider.state,
-    provider.support_phone,
-  ];
-  let saved = true;
-  if (existing) {
-    run(
-      `UPDATE desk_payments SET
-        plan_label = ?, plan_amount = ?, overage_amount = ?, prior_overage = ?, prior_period = ?,
-        staff_overage_amount = ?, prior_staff_overage = ?,
-        taxable = ?, tax = ?, total = ?, gst_mode = ?,
-        seller_name = ?, seller_gstin = ?, seller_address = ?, seller_city = ?, seller_state = ?, seller_phone = ?, seller_email = ?,
-        buyer_name = ?, buyer_gstin = ?, buyer_address = ?, buyer_city = ?, buyer_state = ?, buyer_phone = ?
-       WHERE id = ? AND paid_at = ''`,
-      ...values,
-      existing.id,
-    );
-  } else {
-    try {
-      run(
-        `INSERT INTO desk_payments (
-          provider_id, period, plan_label, plan_amount, overage_amount, prior_overage, prior_period,
-          staff_overage_amount, prior_staff_overage,
-          taxable, tax, total, gst_mode,
-          seller_name, seller_gstin, seller_address, seller_city, seller_state, seller_phone, seller_email,
-          buyer_name, buyer_gstin, buyer_address, buyer_city, buyer_state, buyer_phone, issued_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        provider.id,
-        period,
-        ...values,
-        nowStamp(),
-      );
-    } catch {
-      saved = false;
-    }
-  }
-  const carriedSubscriber = priorOverage > 0 && !(existing && existing.prior_overage > 0);
-  const carriedStaff = priorStaff > 0 && !(existing && existing.prior_staff_overage > 0);
-  if (saved && brought && (carriedSubscriber || carriedStaff)) {
-    run("UPDATE desk_payments SET unbilled_carried = 1 WHERE id = ? AND unbilled_carried = 0", brought.id);
-  }
-}
-
-export function syncDeskOverflow(providerId: number) {
-  const provider = getProvider(providerId);
-  if (!provider || trialStatus(provider.trial_ends).active) return;
-  const period = todayISO().slice(0, 7);
-  const row = deskPayment(providerId, period);
-  if (!row) return;
-  const usage = getUsage(providerId);
-  if (row.paid_at) {
-    if (row.unbilled_carried) return;
-    const unbilled = Math.max(0, usage.overageDue - row.overage_amount);
-    const unbilledStaff = Math.max(0, usage.staffOverageDue - row.staff_overage_amount);
-    if (unbilled === row.unbilled_overage && unbilledStaff === row.unbilled_staff) return;
-    run(
-      "UPDATE desk_payments SET unbilled_overage = ?, unbilled_staff = ? WHERE id = ? AND paid_at != '' AND unbilled_carried = 0",
-      unbilled,
-      unbilledStaff,
-      row.id,
-    );
-    return;
-  }
-  writeOpenDeskCharge(provider, row, usage.overageDue, usage.staffOverageDue);
-}
-
-export function carriedOverflow(providerId: number) {
-  const row = deskPayment(providerId, todayISO().slice(0, 7));
-  if (!row?.paid_at || row.unbilled_carried) return 0;
-  return row.unbilled_overage;
-}
-
-export function carriedStaffOverflow(providerId: number) {
-  const row = deskPayment(providerId, todayISO().slice(0, 7));
-  if (!row?.paid_at || row.unbilled_carried) return 0;
-  return row.unbilled_staff;
-}
-
-export function ensureDeskCharge(providerId: number) {
-  const provider = getProvider(providerId);
-  if (!provider || trialStatus(provider.trial_ends).active) return;
-  const period = todayISO().slice(0, 7);
-  const existing = deskPayment(providerId, period);
-  if (existing?.paid_at) {
-    syncDeskOverflow(providerId);
-    return;
-  }
-  const usage = getUsage(providerId);
-  writeOpenDeskCharge(provider, existing, usage.overageDue, usage.staffOverageDue);
-}
-
-export function ensureDeskCharges(providerId?: number) {
-  if (providerId) {
-    ensureDeskCharge(providerId);
-    return;
-  }
-  const providers = many<{ id: number }>("SELECT id FROM providers");
-  for (const provider of providers) ensureDeskCharge(provider.id);
 }

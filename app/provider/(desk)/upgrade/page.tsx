@@ -8,7 +8,7 @@ import { OVERAGE_RATE, allows, isBillTerm, limitLabel, planFamily, planForBook }
 import { formatDate, formatInr } from "@/lib/format";
 import { IspPincodeFields } from "@/components/service-address";
 import { getUsage } from "@/lib/queries";
-import { carriedOverflow, carriedStaffOverflow, syncDeskOverflow } from "@/lib/receipts";
+import { RENEW_DAYS, carriedOverflow, carriedStaffOverflow, deskTerm, lateDeskFee, syncDeskOverflow } from "@/lib/desk-billing";
 
 export const metadata = { title: "Upgrade" };
 
@@ -24,6 +24,8 @@ export default async function BillingPage({
   const unbilled = carriedOverflow(session.providerId);
   const unbilledStaff = carriedStaffOverflow(session.providerId);
   const provider = usage.provider;
+  const paid = provider ? deskTerm(provider) : null;
+  const late = lateDeskFee(session.providerId);
 
   return (
     <>
@@ -36,6 +38,8 @@ export default async function BillingPage({
             {usage.subscriberBase > 0 ? ` Registered book: ${usage.subscriberBase}.` : ""}
             {usage.trial.active ? ` Trial runs until ${formatDate(usage.trial.ends)} (${usage.trial.daysLeft} days left).` : ""}
             {usage.trial.ended ? ` Trial ended on ${formatDate(usage.trial.ends)}.` : ""}
+            {paid?.paidUntil ? ` Paid until ${formatDate(paid.paidUntil)}.` : ""}
+            {late ? ` The desk fee was due ${formatDate(late)}.` : ""}
             {usage.overage > 0
               ? ` ${usage.overage} subscribers are over the ${limitLabel(usage.customerCap)} cap (${formatInr(usage.overageDue)} at ₹${OVERAGE_RATE} each).`
               : ""}
@@ -62,7 +66,7 @@ export default async function BillingPage({
       ) : null}
       <p className="fine">
         Upgrade opens a payment page for that plan. During a trial, Pay on the current plan opens the same page, so the desk can be paid before the trial ends. The desk fee follows the term you pick, and GST is added on top of that fee. The ₹{OVERAGE_RATE} subscriber overflow, extra staff at ₹10
-        each, and extra messages at ₹0.50 stay monthly.
+        each, and extra messages at ₹0.50 stay monthly. You can renew in the last {RENEW_DAYS} days of a paid term, and the next one starts when it ends. Moving to a different plan starts it today, and the unused days of the old plan become extra days on the new one.
       </p>
       <DeskPlanCards
         currentPlan={usage.plan}
@@ -72,6 +76,8 @@ export default async function BillingPage({
         isOwner={session.isOwner}
         onTrial={usage.trial.active}
         daysLeft={usage.trial.daysLeft}
+        payable={Boolean(paid?.renewable)}
+        paid={Boolean(paid?.paidUntil)}
       />
       <article className="card">
         <h2>ISP details</h2>
