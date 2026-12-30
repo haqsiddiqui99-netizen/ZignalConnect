@@ -66,7 +66,8 @@ import { readGatewayPayment, savedPaymentLine } from "@/lib/pay-instrument";
 import { RENEW_DAYS, deskTerm, dropDoubleFee, lateDeskFee, markUpgradePaid, nextDeskFeeDate, openInvoiceOrder, payDeskInvoice, syncDeskOverflow } from "@/lib/desk-billing";
 import { accountUpdate, saveAccountUpdate } from "@/lib/import-account";
 import { MISS_LIMIT, hasBox, keepLineError, retryLines, setLine } from "@/lib/line-sync";
-import { promiseAllowed, promiseWindow, renewalAfterPayment } from "@/lib/promise-pay";
+import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
+import { noteAddedOff, noteLineStatus, renewalAfterPayment } from "@/lib/off-days";
 import { postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { billClock, blankChargeAmount, extraPlanSettlement, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
@@ -663,6 +664,7 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
     customerId = Number(customer.lastInsertRowid);
     run("UPDATE customers SET line_name = ?, user_code = ? WHERE id = ?", input.lineName, input.userCode, customerId);
     leaveOverdueLineOn(customerId);
+    noteAddedOff(customerId);
     for (const charge of charges.charges) {
       run(
         "INSERT INTO customer_charges (customer_id, kind, label, frequency, bill_cycle, amount, tax_included, tax_percent, activated_on, renews_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -770,6 +772,7 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
         id,
       );
     });
+    noteLineStatus(id);
     if (input.status === "active" && current.status !== "active") leaveOverdueLineOn(id);
     db.exec("COMMIT");
   } catch (error) {
@@ -944,6 +947,7 @@ export async function savePromise(formData: FormData) {
   }
   const wasDown = current.promise_on ? current.promise_was_down : current.status === "disconnected" ? 1 : 0;
   run("UPDATE customers SET promise_on = ?, promise_was_down = ?, status = 'active' WHERE id = ?", date, wasDown, id);
+  noteLineStatus(id, today);
   let detail = "";
   if (current.status === "disconnected") {
     const line = await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true });
@@ -968,6 +972,7 @@ export async function cancelPromise(formData: FormData) {
     `UPDATE customers SET promise_on = '', promise_was_down = 0${putBack ? ", status = 'disconnected'" : ""} WHERE id = ?`,
     id,
   );
+  noteLineStatus(id, today);
   let detail = "";
   if (putBack && current.status !== "disconnected") {
     const line = await syncNetworkLine(session.providerId, current, false, { quietIfIdle: true });
@@ -1005,7 +1010,7 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
   const today = todayISO();
   const periodStart = current.renew_date > today ? today : current.renew_date;
   const { kind, lineItems, advance } = applyPayment(current, amount);
-  const periodEnd = kind === "full" ? renewalAfterPayment(current.renew_date, current.promise_on, today, current.bill_cycle) : current.renew_date;
+  const periodEnd = kind === "full" ? renewalAfterPayment(current, today) : current.renew_date;
   const reference = makeRef();
 
   const db = getDb();
@@ -1827,8 +1832,8 @@ function settleSubscriberBill(
   input: { amount: number; method: string; reference: string; note: string; lineItems: string },
 ) {
   const today = todayISO();
-  const periodEnd = renewalAfterPayment(current.renew_date, current.promise_on, today, current.bill_cycle);
-  const periodStart = current.renew_date > today ? current.renew_date : today;
+  const periodEnd = renewalAfterPayment(current, today);
+  const periodStart = current.renew_date;
   const db = getDb();
   let paymentId = 0;
   db.exec("BEGIN");

@@ -2,7 +2,8 @@ import { renewalAfterBill } from "@/lib/bill-cycle";
 import { recordPaymentChange, trackBilling } from "@/lib/billing-history";
 import { invoiceFor, type BillPerson } from "@/lib/charges";
 import { getDb, many, one, run } from "@/lib/db";
-import { formatInr, formatStamp, isDate, nowStamp, todayISO } from "@/lib/format";
+import { formatInr, formatStamp, nowStamp, todayISO } from "@/lib/format";
+import { offDays } from "@/lib/off-days";
 import { listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans } from "@/lib/queries";
 import { incomeDocument } from "@/lib/receipts";
 import { ADVANCE_METHOD, PAID_AHEAD, RECEIVED_EARLIER, paise, type BillLine } from "@/lib/tax";
@@ -65,15 +66,17 @@ type Undo = {
   lines: { table: "customer_extra_plans" | "customer_charges"; id: number; from: string; to: string }[];
   charges: number[];
   discounts: number[];
+  /** Days the line was off on this bill. Missing on payments from before that was counted. */
+  offDays?: number;
 };
 
 /**
  * Marks everything on a fully paid bill as billed and moves each renewal on by its own period.
- * `person` is the subscriber as they were billed. Call it inside the transaction that records the payment, once its row is saved.
+ * `person` is the subscriber as they were billed, and `today` the day their line is on again. Call it inside the transaction that records the payment, once its row is saved.
  */
 export function closeBill(
-  person: BillPerson & { id: number; renew_date: string; promise_on: string; promise_was_down: number },
-  paidOn: string,
+  person: BillPerson & { id: number; status: string; renew_date: string; promise_on: string; promise_was_down: number; off_since: string; off_days: number },
+  today: string,
   periodEnd: string,
   paymentId: number,
   advance: number,
@@ -81,9 +84,8 @@ export function closeBill(
   const charges = listCustomerCharges(person.id);
   const extraPlans = listCustomerExtraPlans(person.id);
   const { usedDiscounts } = invoiceFor(person, charges, { discounts: listCustomerDiscounts(person.id), extraPlans });
-  const kept = isDate(person.promise_on) && paidOn <= person.promise_on;
-  const lateOn = paidOn > person.renew_date && !kept ? paidOn : "";
-  const next = (line: { renews_on: string; bill_cycle: string }) => renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, lateOn);
+  const off = offDays(person, today);
+  const next = (line: { renews_on: string; bill_cycle: string }) => renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, off);
   const undo: Undo = {
     renewDate: person.renew_date,
     promiseOn: person.promise_on,
@@ -92,6 +94,7 @@ export function closeBill(
     lines: [],
     charges: charges.filter((charge) => charge.frequency === "once" && !charge.billed).map((charge) => charge.id),
     discounts: usedDiscounts,
+    offDays: off,
   };
   const move = (table: Undo["lines"][number]["table"], line: { id: number; renews_on: string; bill_cycle: string }) => {
     const to = next(line);
@@ -102,7 +105,7 @@ export function closeBill(
   for (const charge of charges) if (charge.frequency !== "once" && charge.bill_cycle) move("customer_charges", charge);
   for (const id of undo.charges) run("UPDATE customer_charges SET billed = 1 WHERE id = ?", id);
   for (const id of usedDiscounts) run("UPDATE customer_discounts SET billed = 1 WHERE id = ? AND frequency = 'once'", id);
-  run("UPDATE customers SET renew_date = ?, status = 'active', promise_on = '', promise_was_down = 0 WHERE id = ?", periodEnd, person.id);
+  run("UPDATE customers SET renew_date = ?, status = 'active', promise_on = '', promise_was_down = 0, off_since = '', off_days = 0 WHERE id = ?", periodEnd, person.id);
   if (person.plan_frequency === "once") run("UPDATE customers SET plan_billed = 1 WHERE id = ?", person.id);
   run("UPDATE payments SET undo = ?, advance = ? WHERE id = ?", JSON.stringify(undo), advance, paymentId);
 }
@@ -216,10 +219,11 @@ function cancelOne(person: { id: number; renew_date: string }, providerId: numbe
       trackBilling(person.id, by, () => {
         const promise = undo.promiseOn >= todayISO() ? undo.promiseOn : "";
         run(
-          "UPDATE customers SET renew_date = ?, promise_on = ?, promise_was_down = ?, cut_for = '' WHERE id = ?",
+          "UPDATE customers SET renew_date = ?, promise_on = ?, promise_was_down = ?, cut_for = '', off_days = ? WHERE id = ?",
           undo.renewDate,
           promise,
           promise ? undo.promiseWasDown : 0,
+          undo.offDays ?? 0,
           person.id,
         );
         if (undo.planBilled) run("UPDATE customers SET plan_billed = 0 WHERE id = ?", person.id);

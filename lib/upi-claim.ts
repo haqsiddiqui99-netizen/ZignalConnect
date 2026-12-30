@@ -2,7 +2,7 @@ import { applyPayment, closeBill, openBill, payWith } from "@/lib/balance";
 import { trackBilling } from "@/lib/billing-history";
 import { getDb, run } from "@/lib/db";
 import { formatInr, nowStamp, todayISO } from "@/lib/format";
-import { renewalAfterPayment } from "@/lib/promise-pay";
+import { renewalAfterPayment } from "@/lib/off-days";
 import type { getSubscriber, UpiClaim } from "@/lib/queries";
 import type { BillLine } from "@/lib/tax";
 
@@ -46,7 +46,6 @@ export function settleClaim(person: Person, claim: UpiClaim, by: string) {
 /** The same, for a caller that already opened a transaction. `paidOn` is the day from a bank list, when there is one. */
 export function applyClaim(person: Person, claim: UpiClaim, by: string, paidOn = "") {
   const { bill, promo, gap } = claimCheck(person, claim);
-  const today = paidOn || todayISO();
   let kind: "full" | "partial" = "full";
   let lineItems: string;
   let advance = 0;
@@ -60,8 +59,8 @@ export function applyClaim(person: Person, claim: UpiClaim, by: string, paidOn =
     ({ lineItems, advance } = payWith(lines, bill.due - promo, bill.partPaid, claim.amount));
   }
   const full = kind === "full";
-  const periodEnd = full ? renewalAfterPayment(person.renew_date, person.promise_on, today, person.bill_cycle) : person.renew_date;
-  const periodStart = full && person.renew_date > today ? person.renew_date : today;
+  const periodEnd = full ? renewalAfterPayment(person) : person.renew_date;
+  const periodStart = full ? person.renew_date : paidOn || todayISO();
   const note = [
     `UPI reference ${claim.utr}, confirmed by ${by}`,
     claim.promo_name ? `Promo ${claim.promo_name}` : "",
@@ -84,7 +83,7 @@ export function applyClaim(person: Person, claim: UpiClaim, by: string, paidOn =
     lineItems,
   );
   const paymentId = Number(saved.lastInsertRowid);
-  if (full) closeBill(person, today, periodEnd, paymentId, advance);
+  if (full) closeBill(person, todayISO(), periodEnd, paymentId, advance);
   run("UPDATE upi_claims SET status = 'confirmed', decided_at = ?, decided_by = ?, payment_id = ? WHERE id = ?", nowStamp(), by, paymentId, claim.id);
   return { paymentId, kind };
 }

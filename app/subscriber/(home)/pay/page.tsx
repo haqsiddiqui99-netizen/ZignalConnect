@@ -10,7 +10,8 @@ import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
 import { promoOff } from "@/lib/checkout";
 import { allows } from "@/lib/entitlements";
-import { billCycleAdvance, billCycleLabel, nextRenewalDate } from "@/lib/bill-cycle";
+import { billCycleLabel } from "@/lib/bill-cycle";
+import { renewalAfterPayment } from "@/lib/off-days";
 import { openBill } from "@/lib/balance";
 import { billTaxNote } from "@/lib/charges";
 import { connectionId, formatDate, formatInr, formatSpeed, formatStamp, todayISO } from "@/lib/format";
@@ -53,7 +54,7 @@ export default async function PayPage({
   const already = promo ? discounts.some((discount) => discount.name.toLowerCase() === promo.name.toLowerCase()) : false;
   const off = promo && promoMode && !already ? Math.min(balance, promoOff(due, promoMode, promo.value)) : 0;
   const payable = balance - off;
-  const nextDate = nextRenewalDate(person.renew_date, todayISO(), person.bill_cycle);
+  const nextDate = renewalAfterPayment(person);
   const notice =
     query.notice === "gateway"
       ? "The payment gateway is not connected yet. Nothing was charged, the renewal is unchanged, and no receipt was issued."
@@ -108,7 +109,7 @@ export default async function PayPage({
         </header>
         <div className="pay-body">
           <p className="pay-note">
-            A confirmed payment moves the renewal {billCycleAdvance(person.bill_cycle)} ahead, to {formatDate(nextDate)}, and the receipt is issued then.
+            A confirmed payment moves the renewal to {formatDate(nextDate)}, and the receipt is issued then.
             {bill.lines.length > 1 ? ` This bill: ${bill.lines.map((line) => `${line.description} ${formatInr(line.amount)}`).join("; ")}.` : ""}
             {billTaxNote(bill.tax)}
           </p>

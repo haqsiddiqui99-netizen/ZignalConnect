@@ -1,4 +1,4 @@
-import { addDays, addMonths, isDate } from "@/lib/format";
+import { addDays, addMonths, isDate, todayISO } from "@/lib/format";
 
 export const BILL_CYCLES = [
   { value: "weekly", label: "Weekly", months: 0, days: 7, advance: "one week" },
@@ -118,13 +118,12 @@ export function periodsOnBill(renews: string, cycle: string, bill: BillClock) {
   return renews <= bill.renews ? Math.max(1, periods) : 0;
 }
 
-/** Where a line's renewal goes once this bill is paid. A late payment restarts it from the payment day, as it does for the main plan. */
-export function renewalAfterBill(renews: string, cycle: string, billDate: string, lateOn = "") {
+/** Where a line's renewal goes once this bill is paid. Days the line was off move it on, as they do for the main plan. */
+export function renewalAfterBill(renews: string, cycle: string, billDate: string, offDays = 0) {
   if (!isDate(renews) || renews > billDate) return renews;
-  if (lateOn) return cyclesFrom(lateOn, cycle, 1);
   let count = 1;
   while (cyclesFrom(renews, cycle, count) <= billDate && count < 5000) count += 1;
-  return cyclesFrom(renews, cycle, count);
+  return cyclesFrom(addDays(renews, offDays), cycle, count);
 }
 
 /** The first day of the period that ends on the renewal date. */
@@ -133,10 +132,14 @@ export function periodStart(activated: string, renews: string, cycle: string) {
   return start > activated ? start : activated;
 }
 
-export function renewalAfterInstallation(installation: string, cycle: string) {
-  const item = billCycleOf(cycle);
-  if (item.days > 0) return addDays(installation, item.days);
-  return addMonths(installation, item.months || 1);
+/**
+ * The due date to start with. For an old installation it is the latest one that has come, not the first ever:
+ * the app does not know what was paid before, so one bill is open and not all of them.
+ */
+export function renewalAfterInstallation(installation: string, cycle: string, today = todayISO()) {
+  let count = 1;
+  while (cyclesFrom(installation, cycle, count + 1) <= today && count < 5000) count += 1;
+  return cyclesFrom(installation, cycle, count);
 }
 
 /**
@@ -152,17 +155,9 @@ export function renewalAfterEdit(current: { activated: string; cycle: string; re
   return renewalAfterInstallation(activated, cycle);
 }
 
-export function nextRenewalDate(currentRenew: string, today: string, cycle: string) {
-  const item = billCycleOf(cycle);
-  const base = currentRenew > today ? currentRenew : today;
-  if (item.days > 0) return addDays(base, item.days);
-  return addMonths(base, item.months);
-}
-
-export function cycleAfter(renewDate: string, cycle: string) {
-  const item = billCycleOf(cycle);
-  if (item.days > 0) return addDays(renewDate, item.days);
-  return addMonths(renewDate, item.months || 1);
+/** The due date after `renews`. A bill paid late keeps its day. Days the line was off are not billed, so they move it on. */
+export function nextDue(renews: string, cycle: string, offDays = 0) {
+  return cyclesFrom(addDays(renews, offDays), cycle, 1);
 }
 
 export function billCycleFromImport(value: string): BillCycle | "invalid" {

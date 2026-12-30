@@ -5,7 +5,7 @@ const { firstRenewal, renewalAfterEdit } = await import("../lib/bill-cycle.ts");
 const { extraPlanSettlement } = await import("../lib/charges.ts");
 const { listDues } = await import("../lib/dues.ts");
 const { addDays, todayISO } = await import("../lib/format.ts");
-const { renewalAfterPayment } = await import("../lib/promise-pay.ts");
+const { renewalAfterPayment } = await import("../lib/off-days.ts");
 const { getSubscriber, listCustomerCharges, listCustomerExtraPlans } = await import("../lib/queries.ts");
 
 const db = getDb();
@@ -29,7 +29,7 @@ function person({ cycle, amount, installed, renews, account = cycle }) {
     const current = now();
     const { due } = openBill(current);
     const { kind, lineItems, advance } = applyPayment(current, due);
-    const end = renewalAfterPayment(current.renew_date, current.promise_on, on, current.bill_cycle);
+    const end = renewalAfterPayment(current, on);
     const saved = run(
       "INSERT INTO payments (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items) VALUES (?, ?, 'Cash', ?, ?, ?, ?, '', ?, ?)",
       id, due, `T${id}-${on}`, `${on} 10:00`, on, end, kind, lineItems,
@@ -93,7 +93,7 @@ old.extra("monthly", 100);
 old.extra("annual", 1200);
 out.old = [old.pay("2026-03-05"), old.pay("2026-04-05")];
 
-// Paid three months late: the main plan restarts, and the extra does not pile up.
+// Paid three months late with the line on: every line keeps its day, and the next bill is open.
 const late = person({ cycle: "monthly", amount: 700, installed: "2026-01-05", renews: "2026-02-05" });
 late.extra("monthly", 100);
 out.late = [late.pay("2026-05-10"), late.now().renew_date, listCustomerExtraPlans(late.id)[0].renews_on, late.due()];

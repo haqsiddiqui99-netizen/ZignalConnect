@@ -54,5 +54,5 @@ test("a catalogue price change shows only for people on the catalogue price", ()
 });
 
 test("editing a plan keeps its renewal date unless the activation date or cycle changes", () => {
-  assert.deepEqual(out.renewal, { priceOnly: "2026-12-22", newDate: "2027-01-01", newCycle: "2027-04-28", newPlan: "2026-05-28" });
+  assert.deepEqual(out.renewal, { priceOnly: "2026-12-22", newDate: "2100-01-01", newCycle: "2027-04-28", newPlan: "2099-05-28" });
 });

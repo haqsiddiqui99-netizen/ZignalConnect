@@ -47,8 +47,8 @@ test("adding a line with an old activation date does not charge the years before
   assert.deepEqual(out.old, [2000, 800]);
 });
 
-test("a late payment restarts every line on the bill, and a kept promise restarts none", () => {
-  assert.deepEqual(out.late, [800, "2026-06-10", "2026-06-10", 800]);
+test("a late payment and a kept promise both keep the bill day of every line", () => {
+  assert.deepEqual(out.late, [800, "2026-03-05", "2026-03-05", 800]);
   assert.deepEqual(out.promise, ["2026-03-05", "2026-03-05"]);
 });
 

@@ -1,8 +1,9 @@
-import { billCycleOf, nextRenewalDate, renewalAfterBill } from "@/lib/bill-cycle";
+import { billCycleOf, renewalAfterBill } from "@/lib/bill-cycle";
 import { billParts } from "@/lib/bill-parts";
 import { invoiceFor } from "@/lib/charges";
 import { many } from "@/lib/db";
 import { isDate, monthBounds, todayISO } from "@/lib/format";
+import { offDays, renewalAfterPayment } from "@/lib/off-days";
 import { subscriberSelect, type CustomerCharge, type CustomerDiscount, type CustomerExtraPlan, type Subscriber } from "@/lib/queries";
 
 type Account = { person: Subscriber; charges: CustomerCharge[]; discounts: CustomerDiscount[]; extraPlans: CustomerExtraPlan[] };
@@ -16,11 +17,11 @@ function dueOn(account: Account) {
 /** The account as it will be once its open bill is paid: one-time items are used up, and every renewal has moved on. */
 function afterPaying(account: Account, usedDiscounts: number[], today: string): Account {
   const { person } = account;
-  const late = person.renew_date < today ? today : "";
+  const off = offDays(person, today);
   const move = <T extends { renews_on: string; bill_cycle: string }>(line: T): T =>
-    line.bill_cycle ? { ...line, renews_on: renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, late) } : line;
+    line.bill_cycle ? { ...line, renews_on: renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, off) } : line;
   return {
-    person: { ...person, plan_billed: 1, renew_date: nextRenewalDate(person.renew_date, today, person.bill_cycle) },
+    person: { ...person, plan_billed: 1, renew_date: renewalAfterPayment(person, today), off_days: 0 },
     charges: account.charges.map((charge) => (charge.frequency === "once" ? { ...charge, billed: 1 } : move(charge))),
     discounts: account.discounts.map((discount) => (usedDiscounts.includes(discount.id) ? { ...discount, billed: 1 } : discount)),
     extraPlans: account.extraPlans.map(move),

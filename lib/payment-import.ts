@@ -3,8 +3,8 @@ import type { SheetRow } from "@/lib/catalogue-book";
 import { normalizeDate, wholeUnits } from "@/lib/csv";
 import { getDb, many, one, run } from "@/lib/db";
 import { addDays, formatDate, formatInr, formatStamp, makeRef, nowStamp, todayISO } from "@/lib/format";
+import { renewalAfterPayment } from "@/lib/off-days";
 import { paymentSource } from "@/lib/payment-book";
-import { renewalAfterPayment } from "@/lib/promise-pay";
 import { getSubscriber, getUpiClaim } from "@/lib/queries";
 import { applyClaim, claimCheck } from "@/lib/upi-claim";
 import { normalizeUserId } from "@/lib/user-id";
@@ -159,6 +159,8 @@ function savePayment(providerId: number, person: Person, pay: FilePayment, by: s
   }
   const { kind, lineItems, advance } = applyPayment(person, pay.amount);
   const full = kind === "full";
+  // Counted to today, not to the date in the file, because the line comes back on now.
+  const periodEnd = full ? renewalAfterPayment(person) : person.renew_date;
   const saved = run(
     `INSERT INTO payments
       (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items)
@@ -169,13 +171,13 @@ function savePayment(providerId: number, person: Person, pay: FilePayment, by: s
     pay.reference || makeRef(),
     `${pay.paidOn} 00:00`,
     person.renew_date > pay.paidOn ? pay.paidOn : person.renew_date,
-    full ? renewalAfterPayment(person.renew_date, person.promise_on, pay.paidOn, person.bill_cycle) : person.renew_date,
+    periodEnd,
     `Imported by ${by}`,
     kind,
     lineItems,
   );
   const paymentId = Number(saved.lastInsertRowid);
-  if (full) closeBill(person, pay.paidOn, renewalAfterPayment(person.renew_date, person.promise_on, pay.paidOn, person.bill_cycle), paymentId, advance);
+  if (full) closeBill(person, todayISO(), periodEnd, paymentId, advance);
   // The desk recorded this reference after seeing that the details differ, so the report from the subscriber is settled too.
   if (claim) run("UPDATE upi_claims SET status = 'confirmed', decided_at = ?, decided_by = ?, payment_id = ? WHERE id = ?", nowStamp(), by, paymentId, claim.id);
   return { paymentId, kind, confirmed: false };

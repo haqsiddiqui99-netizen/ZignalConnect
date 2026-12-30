@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { billCycleAdvance, billCycleLabel, renewalAfterInstallation } from "@/lib/bill-cycle";
+import { billCycleAdvance, billCycleLabel, nextDue, renewalAfterInstallation } from "@/lib/bill-cycle";
 
 export function AccountSchedule({
   cycle,
@@ -73,7 +73,9 @@ export function AccountSchedule({
           <input type="date" value={renews} disabled />
           <input type="hidden" name="renew_date" value={renews} />
           <small className="fine">
-            {billCycleAdvance(billCycle).replace(/^./, (letter) => letter.toUpperCase())} after the installation date.
+            {installed && renews !== nextDue(installed, billCycle)
+              ? "The latest due date that has come, counted from the installation date."
+              : `${billCycleAdvance(billCycle).replace(/^./, (letter) => letter.toUpperCase())} after the installation date.`}
           </small>
         </label>
       </div>

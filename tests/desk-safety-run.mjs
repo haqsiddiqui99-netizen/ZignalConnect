@@ -5,7 +5,8 @@ const { applyPayment, cancelPayment, closeBill, openBill } = await import("../li
 const { listBillingChanges } = await import("../lib/billing-history.ts");
 const { addDays, nowStamp, todayISO } = await import("../lib/format.ts");
 const { checkOperatorCode, confirmOperatorSecret, operatorCodeOn, pendingOperatorSecret } = await import("../lib/operator-code.ts");
-const { cutUnpaidLines, renewalAfterPayment } = await import("../lib/promise-pay.ts");
+const { cutUnpaidLines } = await import("../lib/promise-pay.ts");
+const { renewalAfterPayment } = await import("../lib/off-days.ts");
 const { getSubscriber } = await import("../lib/queries.ts");
 const { incomeDocument } = await import("../lib/receipts.ts");
 const { matchTotp, newTotpSecret, recoveryCodes } = await import("../lib/totp.ts");
@@ -79,7 +80,7 @@ const state = () => ({
 const pay = (amount) => {
   const who = person();
   const { kind, lineItems, advance } = applyPayment(who, amount);
-  const end = kind === "full" ? renewalAfterPayment(who.renew_date, who.promise_on, today, who.bill_cycle) : who.renew_date;
+  const end = kind === "full" ? renewalAfterPayment(who, today) : who.renew_date;
   const saved = run(
     "INSERT INTO payments (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items) VALUES (?, ?, 'Cash', ?, ?, ?, ?, '', ?, ?)",
     id, amount, `R${amount}`, nowStamp(), today, end, kind, lineItems,

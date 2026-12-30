@@ -6,7 +6,8 @@ import { KeepForm } from "@/components/keep-form";
 import { MIN_PASSWORD, PASSWORD_HINT } from "@/lib/password-rule";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, StatusPill } from "@/components/ui";
-import { billCycleLabel, nextRenewalDate } from "@/lib/bill-cycle";
+import { billCycleLabel } from "@/lib/bill-cycle";
+import { renewalAfterPayment } from "@/lib/off-days";
 import { lineStuck } from "@/lib/line-sync";
 import { openBill } from "@/lib/balance";
 import {
@@ -29,9 +30,9 @@ import {
 
 export const metadata = { title: "My connection" };
 
-function billingReminder(status: string, renewDate: string, plan: string, dueAmount: number, cycle: string, promiseOn: string) {
+function billingReminder(status: string, renewDate: string, plan: string, dueAmount: number, next: string, promiseOn: string) {
   const due = formatInr(dueAmount);
-  const nextRenewal = formatDate(nextRenewalDate(renewDate, todayISO(), cycle));
+  const nextRenewal = formatDate(next);
   if (status === "suspended" || status === "disconnected") {
     const word = status === "disconnected" ? "disconnected" : "paused";
     return {
@@ -97,7 +98,7 @@ export default async function PortalHome({
     ? { title: "Your line is not on yet", body: `Your account is active, but the network has not turned your line on. It is tried again every hour. If it stays off, contact ${session.brandName}.` }
     : bill.covered && person.status !== "write_off"
       ? { title: "Payment received", body: `Your payments cover this bill. ${person.status === "active" ? `It renews by itself on ${formatDate(person.renew_date)}.` : `${session.brandName} will close it and move the renewal.`}` }
-      : billingReminder(person.status, person.renew_date, person.plan_name, bill.balance, person.bill_cycle, person.promise_on);
+      : billingReminder(person.status, person.renew_date, person.plan_name, bill.balance, renewalAfterPayment(person), person.promise_on);
 
   return (
     <>

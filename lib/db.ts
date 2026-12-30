@@ -4,7 +4,7 @@ import path from "path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { DEMO_ADMIN, DEMO_OPERATOR } from "@/lib/demo";
 import { makeBackup, swapInRestore } from "@/lib/backup-file";
-import { firstRenewal, renewalAfterBill, renewalBefore } from "@/lib/bill-cycle";
+import { firstRenewal, nextDue, renewalAfterBill, renewalAfterInstallation, renewalBefore } from "@/lib/bill-cycle";
 import { addDays, addMonths, isDate, nowStamp, todayISO } from "@/lib/format";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { codeNumber, nextFreeCode, type CodeCategory } from "@/lib/code-gen";
@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 18;
+const SCHEMA = 19;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -1325,6 +1325,48 @@ function ensureLineRenewals(db: DatabaseSync) {
   }
 }
 
+/**
+ * Runs once, when the app starts to count the days a line is off. Until then a late payment restarted the bill from the
+ * day of payment, so nobody minded two kinds of rows that matter now:
+ * lines that are off get the day they were cut, or else the due date, which bills them as before;
+ * and a subscriber added with an old installation date and never billed starts at the latest due date, not at the first ever.
+ */
+function startOffDays(db: DatabaseSync) {
+  db.exec("SAVEPOINT off_days");
+  try {
+    db.exec("ALTER TABLE customers ADD COLUMN off_since TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE customers ADD COLUMN off_days INTEGER NOT NULL DEFAULT 0");
+    // A file too old to know part payments counts every payment.
+    const full = columnNames(db, "payments").has("kind") ? "AND pay.kind = 'full'" : "";
+    const unpaid = db
+      .prepare(
+        `SELECT id, installation_date AS installed, renew_date AS renews, CASE WHEN plan_cycle <> '' THEN plan_cycle ELSE bill_cycle END AS cycle FROM customers c
+         WHERE renew_date < ? AND NOT EXISTS (SELECT 1 FROM payments pay WHERE pay.customer_id = c.id ${full})`,
+      )
+      .all(todayISO()) as { id: number; installed: string; renews: string; cycle: string }[];
+    const claims = columnNames(db, "upi_claims").size > 0;
+    for (const row of unpaid) {
+      if (!isDate(row.installed) || !isDate(row.renews) || nextDue(row.installed, row.cycle) !== row.renews) continue;
+      const latest = renewalAfterInstallation(row.installed, row.cycle);
+      if (latest === row.renews) continue;
+      db.prepare("UPDATE customers SET cut_for = CASE WHEN cut_for = renew_date THEN ? ELSE cut_for END, renew_date = ? WHERE id = ?").run(latest, latest, row.id);
+      if (claims) db.prepare("UPDATE upi_claims SET renew_date = ? WHERE customer_id = ? AND renew_date = ? AND status = 'pending'").run(latest, row.id, row.renews);
+    }
+    db.exec("UPDATE customers SET off_since = COALESCE(renew_date, '') WHERE status <> 'active'");
+    if (columnNames(db, "billing_changes").size > 0) {
+      db.exec(
+        `UPDATE customers SET off_since = cut.at FROM (SELECT customer_id, substr(MAX(created_at), 1, 10) AS at FROM billing_changes WHERE item = 'Line status' GROUP BY customer_id) AS cut
+         WHERE cut.customer_id = customers.id AND customers.status = 'disconnected' AND cut.at > customers.renew_date`,
+      );
+    }
+    db.exec("RELEASE off_days");
+  } catch (error) {
+    db.exec("ROLLBACK TO off_days");
+    db.exec("RELEASE off_days");
+    throw error;
+  }
+}
+
 function ensureCustomerTaxColumns(db: DatabaseSync) {
   const columns = columnNames(db, "customers");
   if (columns.size === 0) return;
@@ -1360,6 +1402,7 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
     db.exec("ALTER TABLE customers ADD COLUMN cut_for TEXT NOT NULL DEFAULT ''");
     db.prepare("UPDATE customers SET cut_for = renew_date WHERE renew_date < ?").run(todayISO());
   }
+  if (!columns.has("off_since")) startOffDays(db);
   backfillUserCodes(db);
   if (!columnNames(db, "plans").has("listed")) {
     db.exec("ALTER TABLE plans ADD COLUMN listed INTEGER NOT NULL DEFAULT 1");

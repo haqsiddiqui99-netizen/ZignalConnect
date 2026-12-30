@@ -1,7 +1,7 @@
 import { closeBill, openBill, payWith } from "@/lib/balance";
-import { getDb, many, one, run } from "@/lib/db";
+import { getDb, many, run } from "@/lib/db";
 import { makeRef, nowStamp, todayISO } from "@/lib/format";
-import { renewalAfterPayment } from "@/lib/promise-pay";
+import { renewalAfterPayment } from "@/lib/off-days";
 import { getSubscriber } from "@/lib/queries";
 import { ADVANCE_METHOD } from "@/lib/tax";
 
@@ -14,11 +14,7 @@ type Person = NonNullable<ReturnType<typeof getSubscriber>>;
 export function closeCovered(person: Person, by: string, today = todayISO()) {
   const open = openBill(person);
   if (!open.covered) return null;
-  // The money arrived on this day, so a bill it covered in time is not treated as paid late.
-  const received = one<{ at: string }>("SELECT paid_at AS at FROM payments WHERE customer_id = ? AND method <> ? ORDER BY id DESC LIMIT 1", person.id, ADVANCE_METHOD)?.at.slice(0, 10) ?? today;
-  // A line that was off starts again today. It is not billed for the days it was off.
-  const paidOn = person.status === "active" || received > person.renew_date ? received : today;
-  const periodEnd = renewalAfterPayment(person.renew_date, person.promise_on, paidOn, person.bill_cycle);
+  const periodEnd = renewalAfterPayment(person, today);
   const { lineItems, advance } = payWith(open.lines, open.due, open.partPaid, 0);
   const db = getDb();
   db.exec("BEGIN");
@@ -36,7 +32,7 @@ export function closeCovered(person: Person, by: string, today = todayISO()) {
       `Paid from money received earlier. ${by}`,
       lineItems,
     );
-    closeBill(person, paidOn, periodEnd, Number(saved.lastInsertRowid), advance);
+    closeBill(person, today, periodEnd, Number(saved.lastInsertRowid), advance);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");

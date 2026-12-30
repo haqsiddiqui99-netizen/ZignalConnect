@@ -143,11 +143,6 @@ export function monthBounds(today = todayISO()) {
   return { start, next: addMonths(start, 1) };
 }
 
-export function renewalAfterPayment(currentRenew: string, today = todayISO(), months = 1) {
-  const base = currentRenew > today ? currentRenew : today;
-  return addMonths(base, months);
-}
-
 export function makeRef() {
   const stamp = todayISO().replaceAll("-", "");
   const n = Math.floor(1000 + Math.random() * 9000);

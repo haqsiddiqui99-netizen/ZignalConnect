@@ -19,6 +19,7 @@ import { BILL_CYCLES, billCycleLabel } from "@/lib/bill-cycle";
 import { billClock, extraPlanAmount, extraPlanSettlement, invoiceFor, linePeriods, mainPlanAmount } from "@/lib/charges";
 import { formatDate, formatInr, formatStamp, isDate, todayISO } from "@/lib/format";
 import { closedInvoiceView, showsGst, type InvoiceTotals } from "@/lib/tax";
+import { nextDueText } from "@/lib/off-days";
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
 import type { CancelledPayment, CustomerCharge, CustomerDiscount, CustomerExtraPlan, Payment, Subscriber } from "@/lib/queries";
 import { KeepForm } from "@/components/keep-form";
@@ -335,6 +336,7 @@ export function SubscriberBilling({
         ? "Renewal date is still ahead."
         : "This invoice is still open.";
 
+  const after = nextDueText(person, today);
   const recordForm = (
         <KeepForm action={recordPayment} className="stack" style={{ marginTop: 16 }}>
           <input type="hidden" name="customer_id" value={person.id} />
@@ -359,6 +361,16 @@ export function SubscriberBilling({
             <span>Note</span>
             <input name="note" placeholder="Receipt number, UPI reference, who paid" />
           </label>
+          {bill.due > 0 ? (
+            <p className="fine">
+              {after.late
+                ? after.off > 0
+                  ? `The line was off for ${after.off} ${after.off === 1 ? "day" : "days"} since the due date, so the bill day moves on by that. After full payment, the next due date is ${formatDate(after.next)}.`
+                  : `The line stayed on, so the bill day does not change. After full payment, the next due date is ${formatDate(after.next)}.`
+                : `After full payment, the next due date is ${formatDate(after.next)}.`}
+              {after.another ? " That date has passed too, so one more bill stays open." : ""}
+            </p>
+          ) : null}
           <SubmitButton pendingLabel="Recording…">Record payment</SubmitButton>
         </KeepForm>
   );
@@ -437,8 +449,8 @@ export function SubscriberBilling({
             <h2>Promise to pay</h2>
             <p className="fine">
               {person.disconnect_unpaid || person.status === "disconnected" || person.promise_was_down
-                ? "The line stays on until this date. If the bill is still open the next morning, the line is disconnected. A full payment on or before this date keeps the next renewal on the original cycle."
-                : "The line stays on until this date. Disconnect on non-pay is off, so a missed promise does not cut this line. A full payment on or before this date keeps the next renewal on the original cycle."}
+                ? "The line stays on until this date. If the bill is still open the next morning, the line is disconnected. A promise does not change the next due date."
+                : "The line stays on until this date. Disconnect on non-pay is off, so a missed promise does not cut this line. A promise does not change the next due date."}
             </p>
             <div className="promise-row">
               <KeepForm action={savePromise} className="promise-save">

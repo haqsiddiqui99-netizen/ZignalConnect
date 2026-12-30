@@ -31,8 +31,8 @@ test("other billing periods are spread over the months, and due only when they r
   assert.deepEqual(out.annualDue, [1000, 12000]);
   assert.deepEqual(out.annualLater, [1000, 0]);
   assert.deepEqual(out.weekly, [1300, 1200]);
-  // Paid late on 15 June, so the next one is in September.
-  assert.deepEqual(out.quarterlyLate, [1000, 0]);
+  // Due on 20 April and still open on 15 June. The line is on, so the next one is on 20 July.
+  assert.deepEqual(out.quarterlyLate, [1000, 3000]);
 });
 
 test("one-time items count for neither, once the bill that has them is paid", () => {

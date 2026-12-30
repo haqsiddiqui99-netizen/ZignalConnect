@@ -1,9 +1,9 @@
-import { cycleAfter, nextRenewalDate } from "@/lib/bill-cycle";
 import { openBill } from "@/lib/balance";
 import { recordLineCut } from "@/lib/billing-history";
 import { many, one, run } from "@/lib/db";
 import { addDays, indiaTime, isDate, todayISO } from "@/lib/format";
 import { cutDue, hasBox, pushCustomerLine, setLine } from "@/lib/line-sync";
+import { noteLineStatus } from "@/lib/off-days";
 import { getSubscriber, type Subscriber } from "@/lib/queries";
 
 export const PROMISE_WINDOW_DAYS = 14;
@@ -19,11 +19,6 @@ export function promiseWindow(renewDate: string, today = todayISO()) {
 export function promiseAllowed(person: { status: string }, due: number) {
   if (due <= 0) return false;
   return person.status === "active" || person.status === "disconnected";
-}
-
-export function renewalAfterPayment(renewDate: string, promiseOn: string, paidOn: string, cycle: string) {
-  if (isDate(promiseOn) && paidOn <= promiseOn && isDate(renewDate)) return cycleAfter(renewDate, cycle);
-  return nextRenewalDate(renewDate, paidOn, cycle);
 }
 
 /** Money the subscriber says they paid, or that a spreadsheet lists, which the desk has not decided on yet. */
@@ -97,6 +92,7 @@ export async function cutUnpaidLines(at = Date.now()) {
       if (getSubscriber(row.id, row.provider_id)?.status === "active") await setLine(row.provider_id, person, true);
       continue;
     }
+    noteLineStatus(person.id, today);
     recordLineCut(person, person.promise_on ? CUT_FOR_PROMISE : "Not paid");
     result.cut += 1;
   }

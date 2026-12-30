@@ -53,8 +53,8 @@ const { renewalAfterEdit } = await import("../lib/bill-cycle.ts");
 const now = { activated: "2026-04-28", cycle: "monthly", renews: "2026-12-22" };
 out.renewal = {
   priceOnly: renewalAfterEdit(now, "2026-04-28", "monthly"),
-  newDate: renewalAfterEdit(now, "2026-12-01", "monthly"),
+  newDate: renewalAfterEdit(now, "2099-12-01", "monthly"),
   newCycle: renewalAfterEdit(now, "2026-04-28", "annual"),
-  newPlan: renewalAfterEdit({ activated: "", cycle: "", renews: "" }, "2026-04-28", "monthly"),
+  newPlan: renewalAfterEdit({ activated: "", cycle: "", renews: "" }, "2099-04-28", "monthly"),
 };
 console.log(JSON.stringify(out));

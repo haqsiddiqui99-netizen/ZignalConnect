@@ -1,7 +1,7 @@
 "use client";
 
 import { type ReactNode, useState } from "react";
-import { BILL_CYCLES, billCycleAdvance, renewalAfterEdit, renewalAfterInstallation, type BillClock } from "@/lib/bill-cycle";
+import { BILL_CYCLES, billCycleAdvance, nextDue, renewalAfterEdit, renewalAfterInstallation, type BillClock } from "@/lib/bill-cycle";
 
 export function PlanTerm({
   frequency,
@@ -29,7 +29,9 @@ export function PlanTerm({
     ? "Stays the same unless you change the activation date or frequency."
     : installed && renews !== renewalAfterInstallation(installed, cycle)
       ? "The next renewal after the last bill, counted from the activation date."
-      : `${advance.charAt(0).toUpperCase()}${advance.slice(1)} after the activation date.`;
+      : installed && renews !== nextDue(installed, cycle)
+        ? "The latest due date that has come, counted from the activation date."
+        : `${advance.charAt(0).toUpperCase()}${advance.slice(1)} after the activation date.`;
 
   return (
     <>
