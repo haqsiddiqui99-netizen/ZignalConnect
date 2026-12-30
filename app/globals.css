@@ -875,6 +875,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--forest); bo
 .contents { display: contents; }
 .form-problem { grid-column: 1 / -1; }
 .form-problem .banner { margin: 0; }
+.form-problem .banner + .btn { margin-top: 10px; }
 .filters > .form-problem, .promise-row .form-problem { flex: 0 0 100%; }
 .promise-row:has(.form-problem) { flex-wrap: wrap; }
 /* An earlier "Saved" message no longer describes the page once a form on it has a problem. */

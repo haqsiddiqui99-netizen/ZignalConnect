@@ -53,10 +53,23 @@ export function KeepForm({
     startTransition(() => send(formData));
   }
 
+  // Not a submit button: pressing Enter in a field would press the first one, and answer the question unseen.
+  function saveAnyway(form: HTMLFormElement | null) {
+    if (busy || !problem?.confirm || !form?.reportValidity()) return;
+    const formData = new FormData(form);
+    formData.append(problem.confirm.name, problem.confirm.value);
+    startTransition(() => send(formData));
+  }
+
   return (
     <form {...props} action={send} onSubmit={onSubmit}>
       <div ref={top} role="alert" className={problem ? "form-problem" : "contents"}>
         <Banner error={problem?.error} />
+        {problem?.confirm ? (
+          <button type="button" className="btn" disabled={busy} onClick={(event) => saveAnyway(event.currentTarget.form)}>
+            {busy ? "Saving…" : problem.confirm.label}
+          </button>
+        ) : null}
       </div>
       {children}
     </form>

@@ -1,4 +1,5 @@
-export type FormProblem = { error: string; field?: string };
+/** `confirm` makes it a question: the form shows a button that saves again with this name and value. */
+export type FormProblem = { error: string; field?: string; confirm?: { name: string; value: string; label: string } };
 
 /**
  * Saves report an error by redirecting with ?error=. When that redirect only reloads the page the form is on (`here`),

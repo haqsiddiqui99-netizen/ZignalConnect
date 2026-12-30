@@ -385,6 +385,7 @@ export function SubscriberBilling({
         ) : (
         <KeepForm action={recordPayment} className="stack" style={{ marginTop: 16 }}>
           <input type="hidden" name="customer_id" value={person.id} />
+          <input type="hidden" name="renew_date" value={person.renew_date} />
           <div className="row-2">
             <label className="field">
               <span>Record payment (₹)</span>

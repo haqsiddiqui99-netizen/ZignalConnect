@@ -71,6 +71,7 @@ import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { billClock, blankChargeAmount, extraPlanSettlement, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { backUpNow } from "@/lib/backup";
 import { applyPayment, cancelPayment, closeBill, openBill, withReceived } from "@/lib/balance";
+import { doublePayment } from "@/lib/double-payment";
 import { claimCheck, settleClaim } from "@/lib/upi-claim";
 import { billingSnapshot, recordBillingChanges, recordPaymentChange, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
 import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
@@ -958,7 +959,7 @@ export async function cancelPromise(formData: FormData) {
   go(`/provider/subscriber/${id}`, { tab: "invoice", notice: `Promise removed.${detail}` });
 }
 
-export async function recordPayment(formData: FormData) {
+export async function recordPayment(formData: FormData): Promise<FormProblem> {
   const session = await requireRole("admin");
   const id = Number(formData.get("customer_id"));
   const current = getSubscriber(id, session.providerId);
@@ -973,6 +974,10 @@ export async function recordPayment(formData: FormData) {
   }
   if (!methods.includes(method)) go(`/provider/subscriber/${id}`, { tab: "billing", error: "Choose a payment method." });
   if (note.length > 200) go(`/provider/subscriber/${id}`, { tab: "billing", error: "Keep the payment note short." });
+  const double = doublePayment(current, amount, readText(formData, "renew_date"));
+  if (double && readText(formData, "separate_payment") !== double.token) {
+    return { error: double.text, confirm: { name: "separate_payment", value: double.token, label: `Record ${formatInr(amount)} anyway` } };
+  }
 
   const today = todayISO();
   const periodStart = current.renew_date > today ? today : current.renew_date;
