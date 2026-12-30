@@ -22,7 +22,7 @@ export const DUE_VIEWS = [
 export type DueView = (typeof DUE_VIEWS)[number]["value"];
 
 /** Why a reminder is held back. Empty means it can be sent. */
-export type DueHold = "" | "off" | "claim" | "covered";
+export type DueHold = "" | "off" | "claim" | "import" | "covered";
 
 export type DueRow = {
   id: number;
@@ -96,6 +96,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
   const claims = new Set(
     many<{ id: number }>("SELECT customer_id AS id FROM upi_claims WHERE provider_id = ? AND status = 'pending'", providerId).map((row) => row.id),
   );
+  const held = new Set(many<{ id: number }>("SELECT customer_id AS id FROM import_held WHERE provider_id = ? AND status = 'waiting'", providerId).map((row) => row.id));
   const sent = new Map(
     // The newest row of each channel. SQLite takes the other columns from the row that holds the MAX.
     many<{ id: number; channel: string; at: string; status: string; error: string }>(
@@ -119,7 +120,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
     if (days > DUE_AHEAD_DAYS) continue;
     const partPaid = parts.partPaid.get(person.id) ?? 0;
     const balance = Math.max(0, bill - partPaid);
-    const hold: DueHold = claims.has(person.id) ? "claim" : balance === 0 ? "covered" : person.reminders ? "" : "off";
+    const hold: DueHold = claims.has(person.id) ? "claim" : held.has(person.id) ? "import" : balance === 0 ? "covered" : person.reminders ? "" : "off";
     const message = dueMessage({
       name: person.name,
       isp: ispName,

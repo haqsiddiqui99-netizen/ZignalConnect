@@ -26,8 +26,12 @@ export function renewalAfterPayment(renewDate: string, promiseOn: string, paidOn
   return nextRenewalDate(renewDate, paidOn, cycle);
 }
 
-function upiWaiting(customerId: number) {
-  return Boolean(one("SELECT id FROM upi_claims WHERE customer_id = ? AND status = 'pending'", customerId));
+/** Money the subscriber says they paid, or that a spreadsheet lists, which the desk has not decided on yet. */
+function paymentWaiting(customerId: number) {
+  return Boolean(
+    one("SELECT id FROM upi_claims WHERE customer_id = ? AND status = 'pending'", customerId) ??
+      one("SELECT id FROM import_held WHERE customer_id = ? AND status = 'waiting'", customerId),
+  );
 }
 
 /** Lines are cut between 9 am and 8 pm in India, so the subscriber can reach the office. */
@@ -64,7 +68,7 @@ export async function cutUnpaidLines(at = Date.now()) {
   const misses = new Map<number, number>();
   for (const row of rows) {
     const person = getSubscriber(row.id, row.provider_id);
-    if (!person || !cutDue(person, today) || upiWaiting(person.id) || openBill(person).balance <= 0) continue;
+    if (!person || !cutDue(person, today) || paymentWaiting(person.id) || openBill(person).balance <= 0) continue;
     if (!person.line_name && hasBox(row.provider_id)) {
       // Nobody can be told to cut it, so it must not look cut. The desk sees why, and nothing is wrong with the box.
       keepReason(person, "No PPPoE username is saved for this subscriber, so the network cannot be told. Add it on Account, then Edit.");
@@ -114,8 +118,8 @@ export function settleExpiredPromises(today = todayISO()) {
   );
   for (const row of due) {
     const person = getSubscriber(row.id, row.provider_id);
-    // With a UPI payment waiting, the desk has not checked yet whether they paid.
-    if (!person || upiWaiting(person.id)) continue;
+    // With a payment waiting, the desk has not checked yet whether they paid.
+    if (!person || paymentWaiting(person.id)) continue;
     if (cutDue(person, today) && openBill(person).balance > 0) continue;
     run("UPDATE customers SET promise_on = '', promise_was_down = 0 WHERE id = ?", person.id);
   }

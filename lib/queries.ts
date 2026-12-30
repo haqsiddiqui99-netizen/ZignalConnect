@@ -1008,7 +1008,8 @@ export function getImportReport(providerId: number, batchId?: number, kind: "cus
   if (!batch) return null;
   const issues = many<ImportIssue>("SELECT line, message FROM import_issues WHERE batch_id = ? AND kind = '' ORDER BY line", batch.id);
   const changes = many<ImportIssue>("SELECT line, message FROM import_issues WHERE batch_id = ? AND kind = 'change' ORDER BY line, id", batch.id);
-  return { batch, issues, changes };
+  const held = kind === "payments" ? (one<{ n: number }>("SELECT COUNT(*) AS n FROM import_held WHERE batch_id = ?", batch.id)?.n ?? 0) : 0;
+  return { batch, issues, changes, held };
 }
 
 export function collectionReport(providerId: number) {

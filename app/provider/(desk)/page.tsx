@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { confirmUpiPayment, rejectUpiPayment, tryLinesNow } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
+import { countHeldPayments } from "@/lib/payment-import";
 import { claimCheck } from "@/lib/upi-claim";
 import { BILL_TERMS, OVERAGE_RATE, isBillTerm, limitLabel, planForBook, termQuote, type BillTerm } from "@/lib/entitlements";
 import { formatDate, formatInr, formatSpeed, formatStamp, greeting } from "@/lib/format";
@@ -38,6 +39,7 @@ export default async function AdminHome({
   const query = await searchParams;
   syncDeskOverflow(session.providerId);
   const provider = getProvider(session.providerId);
+  const held = countHeldPayments(session.providerId);
   const claims = listPendingUpiClaims(session.providerId).map((claim) => {
     const person = getSubscriber(claim.customer_id, session.providerId);
     return { ...claim, check: person ? claimCheck(person, claim) : null };
@@ -125,6 +127,12 @@ export default async function AdminHome({
         </div>
       </header>
       <Banner error={query.error} notice={query.notice} />
+      {held > 0 ? (
+        <p className="banner info">
+          {held} imported {held === 1 ? "payment is" : "payments are"} not recorded yet, because {held === 1 ? "it needs" : "they need"} a check.{" "}
+          <Link href="/provider/payments">Check {held === 1 ? "it" : "them"}</Link>
+        </p>
+      ) : null}
       {plans.length === 0 ? (
         <p className="banner info">
           Add or import your internet plans before you import subscribers. The subscriber sheet matches plan names from your

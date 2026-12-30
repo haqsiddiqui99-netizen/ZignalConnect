@@ -22,6 +22,13 @@ function Hold({ row }: { row: DueRow }) {
       </>
     );
   }
+  if (row.hold === "import") {
+    return (
+      <>
+        An imported payment needs a check. <Link href="/provider/payments">Check it</Link>
+      </>
+    );
+  }
   if (row.hold === "covered") {
     return (
       <>

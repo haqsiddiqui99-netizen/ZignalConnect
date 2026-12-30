@@ -78,7 +78,8 @@ import { claimCheck, settleClaim } from "@/lib/upi-claim";
 import { billingSnapshot, recordBillingChanges, recordPaymentChange, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
 import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
 import { readCustomerWorkbook } from "@/lib/customer-book";
-import { paymentSource, readPaymentWorkbook } from "@/lib/payment-book";
+import { readPaymentWorkbook } from "@/lib/payment-book";
+import { importPaymentRows, recordHeld, referenceUsed, skipHeld } from "@/lib/payment-import";
 import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, listCustomerCharges, listCustomerExtraPlans, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, lineNameOwner, maskAccount, listOpenDesks, listCustomerDiscounts, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
 import { isValidUserId, normalizeUserId, USER_ID_RULE } from "@/lib/user-id";
 import { SUPPORT_STATUSES, supportIsFinished } from "@/lib/support";
@@ -1874,6 +1875,9 @@ export async function sendUpiPayment(formData: FormData) {
   if (one("SELECT id FROM upi_claims WHERE provider_id = ? AND utr = ? AND status <> 'rejected'", session.providerId, utr)) {
     go("/subscriber/pay", { promo: promoCode, error: "That UPI reference has already been sent." });
   }
+  if (referenceUsed(session.providerId, utr)) {
+    go("/subscriber/pay", { promo: promoCode, error: "Your provider has already recorded that UPI reference. Look under your receipts, or ask them." });
+  }
   const bill = subscriberBill(session.providerId, current, promoCode);
   if (bill.payable <= 0) go("/subscriber/pay", { error: "Nothing is due on this line." });
   run(
@@ -2843,11 +2847,6 @@ export async function importCustomers(formData: FormData) {
   });
 }
 
-function phoneDigits(value: string) {
-  const digits = value.replace(/\D/g, "");
-  return digits.length > 10 ? digits.slice(-10) : digits;
-}
-
 export async function importPayments(formData: FormData) {
   const session = await requireRole("admin");
   const upload = formData.get("workbook");
@@ -2859,208 +2858,7 @@ export async function importPayments(formData: FormData) {
   if (!parsed.ok) go("/provider/payments", { error: parsed.error });
   if (parsed.rows.length === 0) go("/provider/payments", { error: "There are no payment rows to import." });
 
-  const issues: { line: number; message: string }[] = [];
-  let imported = 0;
-  const seenRefs = new Set<string>();
-  const seenCash = new Set<string>();
-  const turnedOn: number[] = [];
-  const db = getDb();
-  let batchId = 0;
-
-  db.exec("BEGIN");
-  try {
-    for (const row of parsed.rows) {
-      const userId = sheetUserId(row);
-      const email = userId ? "" : (row.cells.email ?? "").trim().toLowerCase();
-      const mobile = phoneDigits(row.cells.mobile ?? "");
-      const name = (row.cells.name ?? "").trim();
-      const amount = wholeUnits(row.cells.amount ?? "");
-      const paidOn = dated(row.cells.date ?? "");
-      const source = paymentSource(row.cells.source ?? "");
-      const transactionId = (row.cells.transactionId ?? "").trim();
-      const fail = (message: string) => issues.push({ line: row.line, message: `Payments, row ${row.line}: ${message}` });
-
-      if (!userId && !email && !mobile) {
-        fail("Add the subscriber's user_id, or the mobile.");
-        continue;
-      }
-      if (email && !/^\S+@\S+\.\S+$/.test(email)) {
-        fail("Email is not valid.");
-        continue;
-      }
-      if (!amount) {
-        fail("Payment amount is whole rupees.");
-        continue;
-      }
-      if (!paidOn || paidOn === "invalid") {
-        fail("Date must be YYYY-MM-DD or DD/MM/YYYY.");
-        continue;
-      }
-      if (source === "invalid") {
-        fail("Source must be UPI, Cash, or Internet.");
-        continue;
-      }
-      if (transactionId.length > 64) {
-        fail("Transaction id is too long.");
-        continue;
-      }
-
-      const match = email
-        ? one<{ id: number; name: string; mobile: string; provider_id: number; role: string }>(
-            `SELECT c.id, u.name, c.mobile, u.provider_id, u.role
-             FROM users u
-             LEFT JOIN customers c ON c.user_id = u.id
-             WHERE lower(u.email) = ?`,
-            email,
-          )
-        : null;
-      let customerId = 0;
-      let customerName = "";
-      let customerMobile = "";
-      if (userId) {
-        const byId = one<{ id: number; name: string; mobile: string }>(
-          `SELECT c.id, u.name, c.mobile
-           FROM customers c
-           JOIN users u ON u.id = c.user_id
-           WHERE u.provider_id = ? AND u.role = 'customer' AND lower(c.user_code) = ?`,
-          session.providerId,
-          userId,
-        );
-        if (!byId) {
-          fail(`No subscriber with user_id ${userId} is on this desk.`);
-          continue;
-        }
-        customerId = byId.id;
-        customerName = byId.name;
-        customerMobile = byId.mobile;
-        if (mobile && phoneDigits(customerMobile) !== mobile) {
-          fail("That mobile does not match this subscriber.");
-          continue;
-        }
-      } else if (email) {
-        if (!match || match.provider_id !== session.providerId || match.role !== "customer" || !match.id) {
-          fail("No subscriber with that email is on this desk.");
-          continue;
-        }
-        customerId = match.id;
-        customerName = match.name;
-        customerMobile = match.mobile;
-        if (mobile && phoneDigits(customerMobile) !== mobile) {
-          fail("That mobile does not match this subscriber.");
-          continue;
-        }
-      } else {
-        const found = many<{ id: number; name: string; mobile: string }>(
-          `SELECT c.id, u.name, c.mobile
-           FROM customers c
-           JOIN users u ON u.id = c.user_id
-           WHERE u.provider_id = ? AND u.role = 'customer' AND replace(c.mobile, ' ', '') = ?`,
-          session.providerId,
-          mobile,
-        );
-        if (found.length === 0) {
-          fail("No subscriber with that mobile is on this desk.");
-          continue;
-        }
-        if (found.length > 1) {
-          fail("More than one subscriber uses that mobile. Add the user_id.");
-          continue;
-        }
-        customerId = found[0].id;
-        customerName = found[0].name;
-        customerMobile = found[0].mobile;
-      }
-      if (name && customerName.trim().toLowerCase() !== name.toLowerCase()) {
-        fail("That name does not match this subscriber.");
-        continue;
-      }
-
-      const reference = transactionId || makeRef();
-      const refKey = transactionId.toLowerCase();
-      if (transactionId) {
-        if (seenRefs.has(refKey)) {
-          fail("That transaction id is already on this file.");
-          continue;
-        }
-        const used = one(
-          `SELECT pay.id
-           FROM payments pay
-           JOIN customers c ON c.id = pay.customer_id
-           JOIN users u ON u.id = c.user_id
-           WHERE u.provider_id = ? AND lower(pay.reference) = ?`,
-          session.providerId,
-          refKey,
-        );
-        if (used) {
-          fail("That transaction id is already recorded.");
-          continue;
-        }
-      } else {
-        const cashKey = `${customerId}:${amount}:${paidOn}:${source}`;
-        if (seenCash.has(cashKey)) {
-          fail("That payment is already on this file.");
-          continue;
-        }
-        const same = one(
-          "SELECT id FROM payments WHERE customer_id = ? AND amount = ? AND method = ? AND substr(paid_at, 1, 10) = ?",
-          customerId,
-          amount,
-          source,
-          paidOn,
-        );
-        if (same) {
-          fail("That payment is already on this subscriber.");
-          continue;
-        }
-      }
-
-      const current = getSubscriber(customerId, session.providerId);
-      if (!current) {
-        fail("That subscriber was not found.");
-        continue;
-      }
-      const { kind, lineItems, advance } = applyPayment(current, amount);
-      const periodStart = current.renew_date > paidOn ? paidOn : current.renew_date;
-      const periodEnd = kind === "full" ? renewalAfterPayment(current.renew_date, current.promise_on, paidOn, current.bill_cycle) : current.renew_date;
-      const inserted = run(
-        `INSERT INTO payments
-          (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        customerId,
-        amount,
-        source,
-        reference,
-        `${paidOn} 00:00`,
-        periodStart,
-        periodEnd,
-        `Imported by ${session.name}`,
-        kind,
-        lineItems,
-      );
-      if (kind === "full") {
-        closeBill(current, paidOn, periodEnd, Number(inserted.lastInsertRowid), advance);
-        if (current.status !== "active") turnedOn.push(customerId);
-      }
-      if (transactionId) seenRefs.add(refKey);
-      else seenCash.add(`${customerId}:${amount}:${paidOn}:${source}`);
-      imported += 1;
-    }
-    const batch = run(
-      "INSERT INTO import_batches (provider_id, created_at, imported, updated, skipped, kind) VALUES (?, ?, ?, 0, ?, 'payments')",
-      session.providerId,
-      nowStamp(),
-      imported,
-      issues.length,
-    );
-    batchId = Number(batch.lastInsertRowid);
-    for (const issue of issues) {
-      run("INSERT INTO import_issues (batch_id, line, message) VALUES (?, ?, ?)", batchId, issue.line, issue.message);
-    }
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  const { batchId, imported, held, skipped, turnedOn } = importPaymentRows(session.providerId, session.name, parsed.rows);
 
   let networkMisses = 0;
   let missesInARow = 0;
@@ -3081,9 +2879,31 @@ export async function importPayments(formData: FormData) {
   refresh();
   const networkNote = networkMisses ? ` ${networkMisses} line${networkMisses === 1 ? "" : "s"} not on yet on the network.` : "";
   go("/provider/payments", {
-    notice: `Recorded ${imported}. Skipped ${issues.length}.${networkNote}`,
+    notice: `Recorded ${imported}. Skipped ${skipped}.${held ? ` ${held} ${held === 1 ? "row waits" : "rows wait"} for your answer below.` : ""}${networkNote}`,
     batch: String(batchId),
   });
+}
+
+/** Records a row the import held back, after somebody at the desk has read why. */
+export async function recordHeldPayment(formData: FormData) {
+  const session = await requireRole("admin");
+  const done = recordHeld(session.providerId, Number(formData.get("held_id")), readText(formData, "token"), session.name);
+  if (!done.ok) {
+    refresh();
+    go("/provider/payments", { error: done.error });
+  }
+  const line = done.kind === "full" && done.person.status !== "active" ? await syncNetworkLine(session.providerId, done.person, true, { quietIfIdle: true }) : null;
+  const still = line?.state === "error" ? ` The line is not on yet. ${line.detail}` : "";
+  refresh();
+  go("/provider/payments", { notice: `${formatInr(done.amount)} from ${done.person.name} recorded.${still}` });
+}
+
+export async function skipHeldPayments(formData: FormData) {
+  const session = await requireRole("admin");
+  const upTo = Number(formData.get("up_to") || 0);
+  const count = skipHeld(session.providerId, session.name, upTo ? { upTo } : { id: Number(formData.get("held_id")) });
+  refresh();
+  go("/provider/payments", count > 0 ? { notice: `${count} ${count === 1 ? "row" : "rows"} skipped. Nothing was recorded for ${count === 1 ? "it" : "them"}.` } : { error: "That row was already answered." });
 }
 
 export async function importPlans(formData: FormData) {

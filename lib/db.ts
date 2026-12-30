@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 17;
+const SCHEMA = 18;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -1419,6 +1419,23 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
       decided_by TEXT NOT NULL DEFAULT '',
       payment_id INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS import_held (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      provider_id INTEGER NOT NULL,
+      batch_id INTEGER NOT NULL,
+      customer_id INTEGER NOT NULL,
+      line INTEGER NOT NULL,
+      amount INTEGER NOT NULL,
+      method TEXT NOT NULL,
+      paid_on TEXT NOT NULL,
+      reference TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'waiting',
+      created_at TEXT NOT NULL,
+      decided_at TEXT NOT NULL DEFAULT '',
+      decided_by TEXT NOT NULL DEFAULT '',
+      payment_id INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_import_held_waiting ON import_held(provider_id, status);
     CREATE TABLE IF NOT EXISTS offers (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       provider_id INTEGER NOT NULL,
