@@ -535,6 +535,43 @@ function ensureReceiptSchema(db: DatabaseSync) {
   if (paymentColumns.size > 0 && !paymentColumns.has("advance")) {
     db.exec("ALTER TABLE payments ADD COLUMN advance INTEGER NOT NULL DEFAULT 0");
   }
+  // The number on the receipt. Empty on payments from before each ISP had its own series: those keep SR- and their id.
+  if (paymentColumns.size > 0 && !paymentColumns.has("receipt_no")) {
+    db.exec("ALTER TABLE payments ADD COLUMN receipt_no TEXT NOT NULL DEFAULT ''");
+  }
+  // The ISP's GSTIN on the day of the payment, so adding one later does not put GST on earlier receipts. NULL when it was not kept yet.
+  if (paymentColumns.size > 0 && !paymentColumns.has("seller_gstin")) {
+    db.exec("ALTER TABLE payments ADD COLUMN seller_gstin TEXT");
+  }
+  // A trigger, so no way of recording a payment can miss its number or use one twice. The year starts on 1 April.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS receipt_counters (
+      provider_id INTEGER NOT NULL,
+      year TEXT NOT NULL,
+      last INTEGER NOT NULL,
+      PRIMARY KEY (provider_id, year)
+    );
+    CREATE TRIGGER IF NOT EXISTS payment_receipt_no AFTER INSERT ON payments WHEN NEW.receipt_no = '' BEGIN
+      INSERT INTO receipt_counters (provider_id, year, last)
+        SELECT u.provider_id, printf('%02d-%02d', y.n % 100, (y.n + 1) % 100), 1
+        FROM customers c
+        JOIN users u ON u.id = c.user_id
+        JOIN (SELECT CAST(substr(NEW.paid_at, 1, 4) AS INTEGER) - (substr(NEW.paid_at, 6, 2) < '04') AS n) y
+        WHERE c.id = NEW.customer_id
+        ON CONFLICT (provider_id, year) DO UPDATE SET last = last + 1;
+      UPDATE payments SET
+        receipt_no = (
+          SELECT 'SR/' || r.year || '/' || printf('%05d', r.last)
+          FROM customers c
+          JOIN users u ON u.id = c.user_id
+          JOIN (SELECT CAST(substr(NEW.paid_at, 1, 4) AS INTEGER) - (substr(NEW.paid_at, 6, 2) < '04') AS n) y
+          JOIN receipt_counters r ON r.provider_id = u.provider_id AND r.year = printf('%02d-%02d', y.n % 100, (y.n + 1) % 100)
+          WHERE c.id = NEW.customer_id
+        ),
+        seller_gstin = (SELECT p.gstin FROM customers c JOIN users u ON u.id = c.user_id JOIN providers p ON p.id = u.provider_id WHERE c.id = NEW.customer_id)
+      WHERE id = NEW.id;
+    END;
+  `);
   db.exec(`
     CREATE TABLE IF NOT EXISTS cancelled_payments (
       id INTEGER PRIMARY KEY,

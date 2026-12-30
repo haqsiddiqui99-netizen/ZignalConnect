@@ -18,7 +18,7 @@ import {
 import { BILL_CYCLES, billCycleLabel } from "@/lib/bill-cycle";
 import { billClock, extraPlanAmount, extraPlanSettlement, invoiceFor, linePeriods, mainPlanAmount } from "@/lib/charges";
 import { formatDate, formatInr, formatStamp, isDate, todayISO } from "@/lib/format";
-import { closedInvoiceView, type InvoiceTotals } from "@/lib/tax";
+import { closedInvoiceView, showsGst, type InvoiceTotals } from "@/lib/tax";
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
 import type { CancelledPayment, CustomerCharge, CustomerDiscount, CustomerExtraPlan, Payment, Subscriber } from "@/lib/queries";
 import { KeepForm } from "@/components/keep-form";
@@ -32,7 +32,7 @@ type OfferOption = { id: number; name: string };
 const TAX_PRESETS = ["5", "12", "18", "22"];
 
 function ClosedInvoiceBreakdown({ payment }: { payment: Payment }) {
-  const closed = closedInvoiceView(payment.line_items, payment.amount);
+  const closed = closedInvoiceView(payment.line_items, payment.amount, showsGst(payment.seller_gstin));
   return (
     <>
       <table>
@@ -55,10 +55,12 @@ function ClosedInvoiceBreakdown({ payment }: { payment: Payment }) {
 function InvoiceTotalsBlock({ tax, received = 0, paid }: { tax: InvoiceTotals; received?: number; paid?: number }) {
   return (
     <div className="invoice-totals">
-      <div>
-        <span>Sub total</span>
-        <span>{formatInr(tax.subtotal, 2)}</span>
-      </div>
+      {tax.taxes.length > 0 ? (
+        <div>
+          <span>Sub total</span>
+          <span>{formatInr(tax.subtotal, 2)}</span>
+        </div>
+      ) : null}
       {tax.taxes.map((item) => (
         <Fragment key={item.rate}>
           <div>
@@ -400,6 +402,7 @@ export function SubscriberBilling({
               </tbody>
             </table>
             <InvoiceTotalsBlock tax={bill.tax} received={Math.min(partPaid, bill.due)} />
+            {showsGst(person.isp_gstin) ? null : <p className="fine" style={{ marginTop: 12 }}>No GST is shown, because no valid GSTIN is saved under Upgrade.</p>}
           </div>
         )}
         {later.length > 0 ? (

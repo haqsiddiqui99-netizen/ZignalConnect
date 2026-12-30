@@ -80,6 +80,7 @@ export default async function CustomersPage({
             <option value="">All billing</option>
             <option value="due">Due in 7 days</option>
             <option value="overdue">Overdue</option>
+            <option value="taxed">Tax added on top</option>
           </select>
           <select name="status" defaultValue={params.status ?? ""}>
             <option value="">Any status</option>

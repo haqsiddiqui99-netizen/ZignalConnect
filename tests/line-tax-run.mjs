@@ -41,6 +41,7 @@ out.old = {
 };
 
 const db = getDb();
+db.exec("UPDATE providers SET gstin = '27AAAAA0000A1Z5'"); // GST is only shown for a registered ISP.
 const { id, desk } = db.prepare("SELECT c.id, u.provider_id AS desk FROM customers c JOIN users u ON u.id = c.user_id ORDER BY c.id LIMIT 1").get();
 const today = todayISO();
 db.exec("DELETE FROM payments");

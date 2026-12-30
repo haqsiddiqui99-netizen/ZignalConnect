@@ -12,6 +12,7 @@ const { closedInvoiceView } = await import("../lib/tax.ts");
 const { settleClaim } = await import("../lib/upi-claim.ts");
 
 const db = getDb();
+db.exec("UPDATE providers SET gstin = '27AAAAA0000A1Z5'"); // GST is only shown for a registered ISP.
 const desk = one("SELECT id FROM providers WHERE name = 'Lumen Fibre'").id;
 const id = one("SELECT c.id FROM customers c JOIN users u ON u.id = c.user_id WHERE u.provider_id = ? ORDER BY c.id", desk).id;
 db.prepare("DELETE FROM payments").run();

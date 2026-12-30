@@ -1,6 +1,6 @@
 import { billCycleLabel, cycleAmount, incompleteCycleCharge, isBillCycle, periodStart, periodsOnBill, type BillClock } from "@/lib/bill-cycle";
 import { formatDate, formatInr, isDate } from "@/lib/format";
-import { invoiceTotals, type BillLine, type InvoiceTotals } from "@/lib/tax";
+import { invoiceTotals, plainTotals, showsGst, type BillLine, type InvoiceTotals } from "@/lib/tax";
 
 export const CHARGE_KINDS = [
   { value: "router", label: "Router charge" },
@@ -269,7 +269,10 @@ export function subscriberBill(input: {
   discounts?: BillDiscount[];
   invoiceTaxIncluded: boolean;
   invoiceTaxPercent: number;
+  /** False when the ISP is not registered for GST. The amounts stay the same, and none of it is called GST. */
+  gst?: boolean;
 }) {
+  const gst = input.gst ?? true;
   const lines: BillLine[] = [];
   const discounts = liveDiscounts(input.discounts ?? []);
   const invoiceRate = input.invoiceTaxIncluded ? 0 : input.invoiceTaxPercent || 18;
@@ -313,11 +316,12 @@ export function subscriberBill(input: {
     const amount = Math.round((taxable * rate) / 100);
     if (amount <= 0) continue;
     added.push({ rate, taxable, tax: amount });
-    lines.push({ description: `GST ${rate}% on ${group.map((line) => line.name).join(", ")}`, amount, gst: { rate, taxable } });
+    const names = group.map((line) => line.name).join(", ");
+    lines.push(gst ? { description: `GST ${rate}% on ${names}`, amount, gst: { rate, taxable } } : { description: `${rate}% added on ${names}`, amount });
   }
   const due = subtotal + added.reduce((sum, item) => sum + item.tax, 0);
   const inclusive = subtotal - added.reduce((sum, item) => sum + item.taxable, 0);
-  const tax = invoiceTotals(added, inclusive);
+  const tax = gst ? invoiceTotals(added, inclusive) : plainTotals(due);
   // A one-time discount for a line that is not on this bill waits for the bill that has it.
   const usedDiscounts = discounts.flatMap((discount) => (discount.used && discount.id ? [discount.id] : []));
   return { lines, due, tax, usedDiscounts };
@@ -406,6 +410,8 @@ export function discountsFromImport(
 }
 
 export type BillPerson = {
+  /** The ISP's GSTIN. GST is shown only with one. */
+  isp_gstin?: string;
   price: number;
   bill_cycle: string;
   plan_id?: number;
@@ -507,6 +513,7 @@ export function invoiceFor(
     discounts: extra?.discounts,
     invoiceTaxIncluded: person.invoice_tax_included !== 0,
     invoiceTaxPercent: person.invoice_tax_percent,
+    gst: showsGst(person.isp_gstin),
   });
 }
 

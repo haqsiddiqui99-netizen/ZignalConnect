@@ -2117,6 +2117,7 @@ export async function registerProvider(
   const term: BillTerm = isBillTerm(readText(formData, "billing_term")) ? (readText(formData, "billing_term") as BillTerm) : "monthly";
   const base = Number(readText(formData, "subscriber_base"));
   if (isp.length < 2) return { error: "Enter your ISP name." };
+  if (!isGstin(gstin)) return { error: "Enter a 15-character GSTIN, or leave it blank if you are not registered for GST." };
   if (name.length < 2) return { error: "Enter your name." };
   if (!/^\S+@\S+\.\S+$/.test(email)) return { error: "Enter a valid email." };
   const weak = passwordProblem(password, "desk");
@@ -3972,6 +3973,7 @@ export async function saveBrand(formData: FormData) {
   const country = readText(formData, "country");
   const pincode = readText(formData, "pincode").replace(/\s+/g, "");
   if (name.length < 2) go("/provider/upgrade", { error: "Enter your ISP name." });
+  if (!isGstin(gstin)) go("/provider/upgrade", { error: "Enter a 15-character GSTIN, or leave it blank if you are not registered for GST." });
   if (pincode && !/^\d{6}$/.test(pincode)) go("/provider/upgrade", { error: "Enter a 6-digit PIN code." });
   if (phone && !/^[6-9]\d{9}$/.test(phone)) go("/provider/upgrade", { error: "Enter a 10-digit support number, or leave it blank." });
   if (!isIndianState(state)) go("/provider/upgrade", { error: "Choose a state." });

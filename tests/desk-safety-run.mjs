@@ -11,6 +11,7 @@ const { incomeDocument } = await import("../lib/receipts.ts");
 const { matchTotp, newTotpSecret, recoveryCodes } = await import("../lib/totp.ts");
 
 const db = getDb();
+db.exec("UPDATE providers SET gstin = '27AAAAA0000A1Z5'"); // GST is only shown for a registered ISP.
 const desk = one("SELECT id FROM providers WHERE name = 'Lumen Fibre'").id;
 const ids = db.prepare("SELECT c.id FROM customers c JOIN users u ON u.id = c.user_id WHERE u.provider_id = ? ORDER BY c.id").all(desk).map((row) => row.id);
 const today = todayISO();

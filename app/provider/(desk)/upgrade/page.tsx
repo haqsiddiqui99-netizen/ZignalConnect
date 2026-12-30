@@ -102,6 +102,7 @@ export default async function BillingPage({
               <label className="field">
                 <span>GSTIN</span>
                 <input name="gstin" defaultValue={provider?.gstin ?? ""} placeholder="22AAAAA0000A1Z5" />
+                <small className="fine">Leave it blank if you are not registered for GST. Subscriber bills and receipts then show no GST.</small>
               </label>
             </div>
             <IspPincodeFields

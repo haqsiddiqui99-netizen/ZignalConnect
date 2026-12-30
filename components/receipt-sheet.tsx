@@ -102,6 +102,7 @@ function withGst(doc: ReceiptDoc): ReceiptDoc {
 
 export function ReceiptSheet({ doc }: { doc: ReceiptDoc }) {
   doc = withGst(doc);
+  const taxes = doc.taxes ?? (doc.gstMode === "cgst" ? [{ rate: 18, cgst: doc.cgst, sgst: doc.sgst }] : []);
   return (
     <article className="receipt">
       <style>{CSS}</style>
@@ -158,11 +159,19 @@ export function ReceiptSheet({ doc }: { doc: ReceiptDoc }) {
       </table>
       <table className="receipt-totals">
         <tbody>
-          <tr>
-            <td>Taxable value</td>
-            <td className="num">{formatInr(doc.taxable, 2)}</td>
-          </tr>
-          {(doc.taxes ?? (doc.gstMode === "cgst" ? [{ rate: 18, cgst: doc.cgst, sgst: doc.sgst }] : [])).map((tax) => (
+          {taxes.length > 0 || doc.igst > 0 ? (
+            <tr>
+              <td>Taxable value</td>
+              <td className="num">{formatInr(doc.taxable, 2)}</td>
+            </tr>
+          ) : null}
+          {doc.igst > 0 ? (
+            <tr>
+              <td>IGST 18%</td>
+              <td className="num">{formatInr(doc.igst, 2)}</td>
+            </tr>
+          ) : null}
+          {taxes.map((tax) => (
             <Fragment key={tax.rate}>
               <tr>
                 <td>CGST {tax.rate / 2}%</td>

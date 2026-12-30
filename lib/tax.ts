@@ -71,6 +71,11 @@ export function isGstin(value: string) {
   return value === "" || GSTIN.test(value);
 }
 
+/** Only a business registered for GST may show it. `null` is a payment from before its ISP's GSTIN was kept, which stays as it was. */
+export function showsGst(gstin: string | null | undefined) {
+  return gstin == null || (gstin !== "" && isGstin(gstin));
+}
+
 export function isIndianState(value: string) {
   return value === "" || INDIAN_STATES.includes(value);
 }
@@ -180,6 +185,11 @@ export function invoiceTotals(added: { rate: number; taxable: number; tax: numbe
   return { subtotal: paise(subtotal), taxes: [...byRate.values()].sort((a, b) => b.rate - a.rate), grand: paise(grand) };
 }
 
+/** The totals of a bill from an ISP that is not registered for GST. */
+export function plainTotals(amount: number): InvoiceTotals {
+  return { subtotal: paise(amount), taxes: [], grand: paise(amount) };
+}
+
 /** The line on a closing payment that takes off the part payments made before it. */
 export const RECEIVED_EARLIER = "Part payments received earlier";
 
@@ -191,7 +201,7 @@ export const ADVANCE_METHOD = "Advance";
 
 const TAX_ROW = /^(tax |cgst |sgst |igst )/i;
 
-export function closedInvoiceView(raw: string | undefined, paid: number) {
+export function closedInvoiceView(raw: string | undefined, paid: number, gst = true) {
   let stored: BillLine[] = [];
   try {
     const parsed = JSON.parse(raw || "[]") as Partial<BillLine>[];
@@ -208,6 +218,7 @@ export function closedInvoiceView(raw: string | undefined, paid: number) {
   const amount = paid + received - ahead;
   const source = stored.length > 0 ? stored : [{ description: "Payment", amount }];
 
+  if (!gst) return { lines: source, received, ahead, tax: plainTotals(amount) };
   const added = source.flatMap((line) => (line.gst ? [{ ...line.gst, tax: line.amount }] : []));
   if (added.length > 0) {
     const taxed = added.reduce((sum, item) => sum + item.taxable + item.tax, 0);

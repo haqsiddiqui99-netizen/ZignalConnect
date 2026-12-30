@@ -5,7 +5,7 @@ export async function receiptAttachment(doc: ReceiptDoc) {
   return new Response(await receiptFile(doc), {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Disposition": `attachment; filename="receipt-${doc.number}.html"`,
+      "Content-Disposition": `attachment; filename="receipt-${doc.number.replaceAll("/", "-")}.html"`,
     },
   });
 }

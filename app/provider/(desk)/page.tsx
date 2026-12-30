@@ -8,6 +8,7 @@ import { hasBox, listStuckLines } from "@/lib/line-sync";
 import { lineStatusLabel } from "@/lib/line-status";
 import {
   countNoLineName,
+  countTaxAdded,
   dashboard,
   getPlatformProfile,
   getSubscriber,
@@ -19,7 +20,7 @@ import {
   subscriberStatusCounts,
 } from "@/lib/queries";
 import { carriedOverflow, syncDeskOverflow } from "@/lib/receipts";
-import { gstAdded } from "@/lib/tax";
+import { gstAdded, showsGst } from "@/lib/tax";
 import { DeskWelcome } from "@/components/desk-welcome";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, LineId, StatusPill } from "@/components/ui";
@@ -43,6 +44,7 @@ export default async function AdminHome({
   });
   const stuck = listStuckLines(session.providerId);
   const unnamed = hasBox(session.providerId) ? countNoLineName(session.providerId) : 0;
+  const taxed = showsGst(provider?.gstin ?? "") ? 0 : countTaxAdded(session.providerId);
   const stats = dashboard(session.providerId);
   const usage = getUsage(session.providerId);
   const plans = listPlans(session.providerId);
@@ -136,6 +138,18 @@ export default async function AdminHome({
         <p className="banner info">
           Subscribers can only pay cash right now. Add your business UPI ID and they also get a UPI QR code on their Pay page.{" "}
           <Link href="/provider/settings">Add UPI ID</Link>
+        </p>
+      ) : null}
+      {taxed > 0 ? (
+        <p className="banner info">
+          No valid GSTIN is saved, so bills and receipts show no GST. {taxed} {taxed === 1 ? "subscriber still pays" : "subscribers still pay"} tax added on top of the
+          price. A business that is not registered for GST must not collect it. <Link href="/provider/subscriber?billing=taxed">Show them</Link>
+          {session.isOwner ? (
+            <>
+              {" · "}
+              <Link href="/provider/upgrade">Add your GSTIN</Link>
+            </>
+          ) : null}
         </p>
       ) : null}
       {unnamed > 0 ? (

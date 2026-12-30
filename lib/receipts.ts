@@ -2,7 +2,7 @@ import { many, one, run } from "@/lib/db";
 import { CATALOG, isProductPlan } from "@/lib/entitlements";
 import { formatDate, formatInr, formatStamp, nowStamp, todayISO } from "@/lib/format";
 import { getPlatformProfile, getProvider, getUsage, trialStatus } from "@/lib/queries";
-import { PAID_AHEAD, RECEIVED_EARLIER, closedInvoiceView, gstAdded, gstIncluded, gstMode, paise, type BillLine } from "@/lib/tax";
+import { PAID_AHEAD, RECEIVED_EARLIER, closedInvoiceView, gstAdded, gstIncluded, gstMode, paise, showsGst, type BillLine } from "@/lib/tax";
 import type { ReceiptDoc } from "@/components/receipt-sheet";
 
 export type DeskCharge = {
@@ -61,6 +61,8 @@ type IncomeRow = {
   kind: string;
   receipt_snapshot: string;
   line_items: string;
+  receipt_no: string;
+  seller_gstin: string | null;
   user_id: number;
   customer_name: string;
   email: string;
@@ -132,6 +134,8 @@ function partTax(row: IncomeRow, part: BillLine | undefined) {
 function buildIncome(row: IncomeRow): ReceiptDoc {
   const partial = row.kind === "partial" ? "Partial payment toward " : "";
   const kept = storedLines(row);
+  const gst = showsGst(row.seller_gstin);
+  const gstin = row.seller_gstin ?? row.gstin;
   const part = partTax(row, kept[0]);
   const stored = row.kind === "partial" ? [] : kept;
   const received = -stored.filter((line) => line.description === RECEIVED_EARLIER).reduce((sum, line) => sum + line.amount, 0);
@@ -154,12 +158,12 @@ function buildIncome(row: IncomeRow): ReceiptDoc {
     state: row.isp_state,
     country: row.isp_country,
     phone: row.support_phone,
-    gstin: row.gstin,
+    gstin: gst ? gstin : "",
   };
   return {
     title: "Payment receipt",
     status: "Paid",
-    number: receiptNumber("SR", row.id),
+    number: row.receipt_no || receiptNumber("SR", row.id),
     when: formatStamp(row.paid_at),
     logo: logoMark(row.logo_letter, row.isp_name),
     showLogo: true,
@@ -175,7 +179,8 @@ function buildIncome(row: IncomeRow): ReceiptDoc {
     igst: 0,
     total: row.amount,
     gstMode: "none",
-    ...(part ?? keptTax(row, stored, received)),
+    // An empty `taxes` says there is none. Without it, the sheet works out the GST inside the total.
+    ...(gst ? (part ?? keptTax(row, stored, received)) : { taxes: [], taxable: row.amount }),
     method: row.method,
     reference: row.reference,
     period: `${formatDate(row.period_start)} to ${formatDate(row.period_end)}`,
@@ -199,7 +204,7 @@ function cancelledDocument(paymentId: number, viewer: { role: "admin" | "custome
 export function incomeDocument(paymentId: number, viewer: { role: "admin" | "customer"; providerId: number; uid: number }) {
   const row = one<IncomeRow>(
     `SELECT pay.id, pay.amount, pay.method, pay.reference, pay.paid_at, pay.period_start, pay.period_end,
-            pay.note, pay.kind, pay.receipt_snapshot, pay.line_items, u.id AS user_id, u.name AS customer_name, u.email,
+            pay.note, pay.kind, pay.receipt_snapshot, pay.line_items, pay.receipt_no, pay.seller_gstin, u.id AS user_id, u.name AS customer_name, u.email,
             c.mobile, c.address, c.city, c.pincode, c.state, c.country, p.name AS plan_name, pr.id AS provider_id, pr.name AS isp_name,
             pr.gstin, pr.address AS isp_address, pr.city AS isp_city, pr.state AS isp_state, pr.country AS isp_country,
             pr.support_phone, pr.logo_letter
@@ -320,7 +325,7 @@ function buildDesk(row: DeskRow): ReceiptDoc {
     : gstIncluded(row.total);
   const cgst = row.gst_mode === "cgst" ? included.cgst : 0;
   return {
-    title: paid ? "Payment receipt" : "Tax invoice",
+    title: paid ? "Payment receipt" : row.gst_mode === "none" ? "Invoice" : "Tax invoice",
     status: paid ? "Paid" : "Not collected",
     number: receiptNumber("DR", row.id),
     when: formatStamp(paid ? row.paid_at : row.issued_at),
@@ -353,6 +358,7 @@ function buildDesk(row: DeskRow): ReceiptDoc {
     igst: row.gst_mode === "igst" ? included.tax : 0,
     total: row.total,
     gstMode: row.gst_mode,
+    ...(row.gst_mode === "none" ? { taxes: [], taxable: row.total } : {}),
     method: row.method,
     reference: row.reference,
     period: month,
