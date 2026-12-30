@@ -1,9 +1,11 @@
 import Link from "next/link";
-import { confirmUpiPayment, rejectUpiPayment } from "@/lib/actions";
+import { confirmUpiPayment, rejectUpiPayment, tryLinesNow } from "@/lib/actions";
 import { requireRole } from "@/lib/auth";
 import { claimCheck } from "@/lib/upi-claim";
 import { BILL_TERMS, OVERAGE_RATE, isBillTerm, limitLabel, planForBook, termQuote, type BillTerm } from "@/lib/entitlements";
 import { formatDate, formatInr, formatSpeed, formatStamp, greeting } from "@/lib/format";
+import { listStuckLines } from "@/lib/line-sync";
+import { lineStatusLabel } from "@/lib/line-status";
 import {
   dashboard,
   getPlatformProfile,
@@ -23,6 +25,8 @@ import { Banner, LineId, StatusPill } from "@/components/ui";
 
 export const metadata = { title: "Overview" };
 
+const STUCK_SHOWN = 20;
+
 export default async function AdminHome({
   searchParams,
 }: {
@@ -36,6 +40,7 @@ export default async function AdminHome({
     const person = getSubscriber(claim.customer_id, session.providerId);
     return { ...claim, check: person ? claimCheck(person, claim) : null };
   });
+  const stuck = listStuckLines(session.providerId);
   const stats = dashboard(session.providerId);
   const usage = getUsage(session.providerId);
   const plans = listPlans(session.providerId);
@@ -195,6 +200,48 @@ export default async function AdminHome({
               </tbody>
             </table>
           </div>
+        </article>
+      ) : null}
+      {stuck.length > 0 ? (
+        <article className="card">
+          <h2>Lines the network did not change</h2>
+          <p className="fine">
+            The status is saved here, but the router or RADIUS database did not accept it. An active subscriber may have no internet, and one who is off may
+            still be connected. The app tries again every hour.
+          </p>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Subscriber</th>
+                  <th>Status here</th>
+                  <th>What happened</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stuck.slice(0, STUCK_SHOWN).map((person) => (
+                  <tr key={person.id}>
+                    <td>
+                      <Link className="rowlink" href={`/provider/subscriber/${person.id}`}>
+                        {person.name}
+                      </Link>
+                      <div>
+                        <LineId id={person.id} />
+                      </div>
+                    </td>
+                    <td>{lineStatusLabel(person.status)}</td>
+                    <td className="fine">{person.line_error}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {stuck.length > STUCK_SHOWN ? <p className="fine">And {stuck.length - STUCK_SHOWN} more.</p> : null}
+          <form action={tryLinesNow} className="line-retry">
+            <SubmitButton className="btn small" pendingLabel="Trying…">
+              Try now
+            </SubmitButton>
+          </form>
         </article>
       ) : null}
       <article className="card usage-card">

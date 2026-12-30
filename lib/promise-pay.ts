@@ -3,8 +3,8 @@ import { openBill } from "@/lib/balance";
 import { recordLineCut } from "@/lib/billing-history";
 import { many, one, run } from "@/lib/db";
 import { addDays, indiaTime, isDate, todayISO } from "@/lib/format";
-import { lineBox, pushLine } from "@/lib/line-link";
-import { getProvider, getSubscriber, type Subscriber } from "@/lib/queries";
+import { cutDue, pushCustomerLine, setLine } from "@/lib/line-sync";
+import { getSubscriber, type Subscriber } from "@/lib/queries";
 
 export const PROMISE_WINDOW_DAYS = 14;
 
@@ -26,12 +26,6 @@ export function renewalAfterPayment(renewDate: string, promiseOn: string, paidOn
   return nextRenewalDate(renewDate, paidOn, cycle);
 }
 
-async function pushCustomerLine(providerId: number, lineName: string, up: boolean) {
-  const box = lineBox(getProvider(providerId));
-  if (!box || !lineName) return;
-  return pushLine(box, lineName, up);
-}
-
 function upiWaiting(customerId: number) {
   return Boolean(one("SELECT id FROM upi_claims WHERE customer_id = ? AND status = 'pending'", customerId));
 }
@@ -39,26 +33,6 @@ function upiWaiting(customerId: number) {
 /** Lines are cut between 9 am and 8 pm in India, so the subscriber can reach the office. */
 const CUT_FROM = 9;
 const CUT_UNTIL = 20;
-
-type CutPerson = Pick<
-  Subscriber,
-  "status" | "renew_date" | "promise_on" | "promise_was_down" | "disconnect_unpaid" | "cut_for" | "cut_error" | "cut_error_for"
->;
-
-/**
- * Whether an unpaid bill turns this line off: a promise that was missed, or "Disconnect on non-pay" with no promise.
- * Without a promise each bill is acted on once, so a line the desk turns back on stays on until the next bill.
- */
-function cutDue(person: CutPerson, today: string) {
-  if (person.status !== "active" || person.renew_date >= today) return false;
-  if (person.promise_on) return person.promise_on < today && (person.disconnect_unpaid === 1 || person.promise_was_down === 1);
-  return person.disconnect_unpaid === 1 && person.renew_date !== "" && person.cut_for !== person.renew_date;
-}
-
-/** Why the last try to turn this line off failed. Empty when nothing failed, or the line no longer has to go off. */
-export function failedCut(person: CutPerson, today = todayISO()) {
-  return person.cut_error_for === person.renew_date && cutDue(person, today) ? person.cut_error : "";
-}
 
 /**
  * Turns off the lines whose bill is unpaid the day after the renewal date, or the day after a promise to pay.
@@ -101,7 +75,7 @@ export async function cutUnpaidLines(at = Date.now()) {
     }
     misses.delete(row.provider_id);
     const saved = run(
-      `UPDATE customers SET status = 'disconnected', cut_for = renew_date, promise_on = '', promise_was_down = 0, cut_error = '', cut_error_for = ''
+      `UPDATE customers SET status = 'disconnected', cut_for = renew_date, promise_on = '', promise_was_down = 0, cut_error = '', cut_error_for = '', line_error = ''
        WHERE id = ? AND status = 'active' AND renew_date = ? AND promise_on = ?`,
       person.id,
       person.renew_date,
@@ -109,7 +83,7 @@ export async function cutUnpaidLines(at = Date.now()) {
     );
     if (Number(saved.changes) === 0) {
       // A payment or a promise arrived while the router was answering.
-      if (getSubscriber(row.id, row.provider_id)?.status === "active") await pushCustomerLine(row.provider_id, person.line_name, true);
+      if (getSubscriber(row.id, row.provider_id)?.status === "active") await setLine(row.provider_id, person, true);
       continue;
     }
     recordLineCut(person, person.promise_on ? CUT_FOR_PROMISE : "Not paid");

@@ -1224,6 +1224,8 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
     // Why the last automatic disconnect failed, and the renewal date of the bill it was for.
     ["cut_error", "TEXT NOT NULL DEFAULT ''"],
     ["cut_error_for", "TEXT NOT NULL DEFAULT ''"],
+    // Why the network box did not follow the saved status. Empty when it did.
+    ["line_error", "TEXT NOT NULL DEFAULT ''"],
     ["offers_opt_out", "INTEGER NOT NULL DEFAULT 0"],
     ["user_code", "TEXT NOT NULL DEFAULT ''"],
   ];

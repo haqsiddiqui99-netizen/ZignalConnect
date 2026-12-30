@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { resetPortalPassword } from "@/lib/actions";
+import { resetPortalPassword, tryLinesNow } from "@/lib/actions";
 import { BillingHistory } from "@/components/billing-history";
 import { KeepForm } from "@/components/keep-form";
 import { ReminderForm } from "@/components/reminder-form";
@@ -16,7 +16,7 @@ import { allows } from "@/lib/entitlements";
 import { connectionId, formatStamp } from "@/lib/format";
 import { presetReminder } from "@/lib/reminder-text";
 import { whatsAppRemindersReady } from "@/lib/whatsapp";
-import { failedCut } from "@/lib/promise-pay";
+import { failedCut, lineStuck } from "@/lib/line-sync";
 import { getSubscriber, listCancelledPayments, listChargeCatalogue, listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans, listDiscountCatalogue, listPayments, listPlans, listReminders } from "@/lib/queries";
 
 const TABS = [
@@ -97,6 +97,20 @@ export default async function CustomerDetailPage({
         <p className="banner bad">
           This line should be off for an unpaid bill, but it is still connected. {cutFailed} The app tries again every hour between 9 am and 8 pm.
         </p>
+      ) : null}
+      {lineStuck(person) ? (
+        <div className="banner bad line-stuck">
+          <p>
+            {person.status === "active" ? "This line should be on, but it is still off on the network." : "This line should be off, but it may still be connected."}{" "}
+            {person.line_error} The app tries again every hour.
+          </p>
+          <form action={tryLinesNow}>
+            <input type="hidden" name="customer_id" value={person.id} />
+            <SubmitButton className="btn small" pendingLabel="Trying…">
+              Try now
+            </SubmitButton>
+          </form>
+        </div>
       ) : null}
       <nav className="catalogue-tabs" aria-label="Subscriber">
         {TABS.map((item) => (

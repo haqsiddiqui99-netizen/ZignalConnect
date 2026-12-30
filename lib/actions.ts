@@ -48,7 +48,7 @@ import { addHit, clearHits, clientIp, HOUR, isBlocked, MINUTE } from "@/lib/rate
 import { seal } from "@/lib/secret-box";
 import { complaintCode, complaintIsFinished, isComplaintStatus, slaHoursFor } from "@/lib/complaints";
 import { isLineStatus, type LineStatus } from "@/lib/line-status";
-import { lineBox, pushLine, readCert, testLogin, type LineBox } from "@/lib/line-link";
+import { lineBox, readCert, testLogin, type LineBox } from "@/lib/line-link";
 import {
   billCycleFromImport,
   cycleAmount,
@@ -65,6 +65,7 @@ import { collectSubscriberPayment, markUpgradePaid, orderPayable, promoOff, type
 import { readGatewayPayment, savedPaymentLine } from "@/lib/pay-instrument";
 import { bookAgentCommission } from "@/lib/commission";
 import { syncDeskOverflow } from "@/lib/receipts";
+import { MISS_LIMIT, keepLineError, retryLines, setLine } from "@/lib/line-sync";
 import { promiseAllowed, promiseWindow, renewalAfterPayment } from "@/lib/promise-pay";
 import { nextDeskFeeDate, postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
@@ -452,20 +453,32 @@ export async function checkUserId(code: string, name: string, customerId?: numbe
   return { ok: true, available: true, message: `${value} is available.`, suggestion: value };
 }
 
-async function syncNetworkLine(providerId: number, lineName: string, up: boolean, options?: { quietIfIdle?: boolean }) {
-  const box = lineBox(getProvider(providerId));
-  if (!box) {
+async function syncNetworkLine(providerId: number, person: { id: number; line_name: string }, up: boolean, options?: { quietIfIdle?: boolean }) {
+  const line = await setLine(providerId, person, up);
+  if (line) return line.state === "error" ? { ...line, detail: `${line.detail} The app tries again every hour.` } : line;
+  if (!lineBox(getProvider(providerId))) {
     return options?.quietIfIdle
       ? { state: "idle" as const, detail: "" }
       : { state: "idle" as const, detail: "Connect the network box in Settings to change the line." };
   }
-  if (!lineName) return { state: "error" as const, detail: "Add the PPPoE username to change this line on the network." };
-  return pushLine(box, lineName, up);
+  return { state: "error" as const, detail: "Add the PPPoE username to change this line on the network." };
 }
 
 /** A line added with an old renewal date, or turned back on by the desk, is not cut again for that same bill. */
 function leaveOverdueLineOn(customerId: number) {
   run("UPDATE customers SET cut_for = renew_date WHERE id = ? AND renew_date < ?", customerId, todayISO());
+}
+
+/** "Try now" on Overview, or on one subscriber. */
+export async function tryLinesNow(formData: FormData) {
+  const session = await requireRole("admin");
+  const customerId = Number(formData.get("customer_id")) || 0;
+  const { done, failed, detail } = await retryLines({ providerId: session.providerId, customerId });
+  refresh();
+  const lines = (count: number) => `${count} line${count === 1 ? "" : "s"}`;
+  const back = customerId ? `/provider/subscriber/${customerId}` : "/provider";
+  if (failed > 0) go(back, { error: `${done > 0 ? `${lines(done)} changed on the network. ` : ""}${lines(failed)} could not be changed. ${detail}` });
+  go(back, { notice: done > 0 ? `${lines(done)} changed on the network.` : "Nothing is waiting for the network box." });
 }
 
 function insertCustomPlan(providerId: number, amount: number) {
@@ -695,7 +708,7 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
 
   const welcome = welcomeMail({ ispName: session.brandName, email: input.email, password });
   const mailed = await sendMail(input.email, welcome.subject, welcome.text, welcome.html);
-  const line = input.lineName ? await syncNetworkLine(session.providerId, input.lineName, input.status === "active") : { detail: "" };
+  const line = input.lineName ? await syncNetworkLine(session.providerId, { id: customerId, line_name: input.lineName }, input.status === "active") : { detail: "" };
   syncDeskOverflow(session.providerId);
   refresh();
   const notice = mailed.ok
@@ -761,7 +774,7 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
   }
 
   const changed = input.status !== current.status || input.lineName !== current.line_name;
-  const line = changed ? await syncNetworkLine(session.providerId, input.lineName, input.status === "active") : { state: "idle" as const, detail: "" };
+  const line = changed ? await syncNetworkLine(session.providerId, { id, line_name: input.lineName }, input.status === "active") : { state: "idle" as const, detail: "" };
   const previous =
     changed && input.lineName !== current.line_name && current.line_name && line.state !== "idle"
       ? " The previous username was left as it was."
@@ -929,7 +942,7 @@ export async function savePromise(formData: FormData) {
   run("UPDATE customers SET promise_on = ?, promise_was_down = ?, status = 'active' WHERE id = ?", date, wasDown, id);
   let detail = "";
   if (current.status === "disconnected") {
-    const line = await syncNetworkLine(session.providerId, current.line_name, true, { quietIfIdle: true });
+    const line = await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true });
     detail = line.detail ? ` ${line.detail}` : "";
   }
   refresh();
@@ -953,7 +966,7 @@ export async function cancelPromise(formData: FormData) {
   );
   let detail = "";
   if (putBack && current.status !== "disconnected") {
-    const line = await syncNetworkLine(session.providerId, current.line_name, false, { quietIfIdle: true });
+    const line = await syncNetworkLine(session.providerId, current, false, { quietIfIdle: true });
     detail = line.detail ? ` ${line.detail}` : "";
   }
   refresh();
@@ -1021,7 +1034,7 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
   }
 
   if (kind === "full" && current.status !== "active") {
-    const line = await syncNetworkLine(session.providerId, current.line_name, true, { quietIfIdle: true });
+    const line = await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true });
     if (line.state === "error" || line.state === "warn") {
       refresh();
       go(`/provider/subscriber/${id}`, { tab: "billing", notice: `Payment recorded. ${line.detail}` });
@@ -1043,7 +1056,7 @@ export async function closeCoveredBill(formData: FormData) {
   if (!current) go("/provider/subscriber", { error: "That subscriber was not found." });
   const closed = closeCovered(current, `Closed by ${session.name}`);
   if (!closed) go(`/provider/subscriber/${id}`, { tab: "invoice", error: "This bill still has a balance to pay." });
-  const line = current.status !== "active" ? await syncNetworkLine(session.providerId, current.line_name, true, { quietIfIdle: true }) : { detail: "" };
+  const line = current.status !== "active" ? await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true }) : { detail: "" };
   refresh();
   go(`/provider/subscriber/${id}`, {
     tab: "invoice",
@@ -1776,7 +1789,7 @@ export async function payBill(formData: FormData) {
     lineItems: bill.lineItems,
   });
 
-  if (current.status !== "active") await syncNetworkLine(session.providerId, current.line_name, true, { quietIfIdle: true });
+  if (current.status !== "active") await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true });
   refresh();
   go(`/subscriber/receipt/${paymentId}`);
 }
@@ -1894,7 +1907,8 @@ export async function confirmUpiPayment(formData: FormData) {
     go("/provider", { error: `${claim.customer_name}'s bill changed just now. Check the UPI payment again, then confirm.` });
   }
   const { kind, left } = settleClaim(current, claim, session.name);
-  if (kind === "full" && current.status !== "active") await syncNetworkLine(session.providerId, current.line_name, true, { quietIfIdle: true });
+  const line = kind === "full" && current.status !== "active" ? await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true }) : null;
+  const still = line?.state === "error" ? ` The line is not on yet. ${line.detail}` : "";
   refresh();
   if (kind === "partial") {
     const cut = current.disconnect_unpaid && current.status === "active" && current.renew_date < todayISO() ? " Disconnect on non-pay is on, so the line turns off unless the rest is paid or promised." : "";
@@ -1903,7 +1917,7 @@ export async function confirmUpiPayment(formData: FormData) {
     });
   }
   const extra = gap < 0 ? ` It was ${formatInr(-gap)} more than the bill, and that is kept for later bills.` : "";
-  go("/provider", { notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed. The renewal moved and the receipt is issued.${extra}` });
+  go("/provider", { notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed. The renewal moved and the receipt is issued.${extra}${still}` });
 }
 
 export async function rejectUpiPayment(formData: FormData) {
@@ -3003,13 +3017,23 @@ export async function importPayments(formData: FormData) {
   }
 
   let networkMisses = 0;
+  let missesInARow = 0;
   for (const customerId of turnedOn) {
-    const row = one<{ line_name: string }>("SELECT line_name FROM customers WHERE id = ?", customerId);
-    const line = await syncNetworkLine(session.providerId, row?.line_name ?? "", true, { quietIfIdle: true });
-    if (line.state === "error" || line.state === "warn") networkMisses += 1;
+    const person = getSubscriber(customerId, session.providerId);
+    if (!person) continue;
+    if (missesInARow >= MISS_LIMIT && person.line_name) {
+      // The box is down. The rest is left to the hourly run, so the import does not wait for each line.
+      keepLineError(person, true, "The network box did not answer for other lines, so this line was not tried.");
+      networkMisses += 1;
+      continue;
+    }
+    const line = await syncNetworkLine(session.providerId, person, true, { quietIfIdle: true });
+    const missed = line.state === "error";
+    missesInARow = missed && person.line_name ? missesInARow + 1 : 0;
+    if (missed) networkMisses += 1;
   }
   refresh();
-  const networkNote = networkMisses ? ` ${networkMisses} line${networkMisses === 1 ? "" : "s"} stayed off on the network.` : "";
+  const networkNote = networkMisses ? ` ${networkMisses} line${networkMisses === 1 ? "" : "s"} not on yet on the network.` : "";
   go("/provider/payments", {
     notice: `Recorded ${imported}. Skipped ${issues.length}.${networkNote}`,
     batch: String(batchId),
@@ -4235,6 +4259,7 @@ export async function saveLineLink(formData: FormData) {
   }
   if (!kind) {
     run("UPDATE providers SET line_kind = '' WHERE id = ?", session.providerId);
+    run("UPDATE customers SET line_error = '' WHERE user_id IN (SELECT id FROM users WHERE provider_id = ?)", session.providerId);
     refresh();
     go("/provider/settings", { notice: "Network box disconnected. Line status on the desk still saves." });
   }

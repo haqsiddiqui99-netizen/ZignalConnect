@@ -805,6 +805,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--forest); bo
 .fine { color: var(--muted); font-size: var(--text-fine); }
 .info-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
 .banner { border-radius: 12px; padding: 12px 14px; margin: 0 0 16px; }
+.line-stuck { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.line-stuck p { margin: 0; flex: 1 1 320px; }
+.line-retry { margin-top: 14px; }
 .banner.good { background: var(--good-bg); color: var(--good); }
 .banner.bad { background: var(--bad-bg); color: var(--bad); }
 .banner.info { background: var(--card); border: 1px solid var(--line); }

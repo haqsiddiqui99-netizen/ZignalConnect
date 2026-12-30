@@ -4,7 +4,8 @@ const { getDb, one, run } = await import("../lib/db.ts");
 const { listBillingChanges, recordLineCut } = await import("../lib/billing-history.ts");
 const { listDues } = await import("../lib/dues.ts");
 const { addDays, nowStamp, todayISO } = await import("../lib/format.ts");
-const { cutUnpaidLines, failedCut, settleExpiredPromises } = await import("../lib/promise-pay.ts");
+const { failedCut } = await import("../lib/line-sync.ts");
+const { cutUnpaidLines, settleExpiredPromises } = await import("../lib/promise-pay.ts");
 const { getSubscriber } = await import("../lib/queries.ts");
 
 const db = getDb();

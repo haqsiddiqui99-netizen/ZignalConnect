@@ -6,7 +6,7 @@ import {
   subscriberSelect,
   type Subscriber,
 } from "@/lib/queries";
-import { failedCut } from "@/lib/promise-pay";
+import { failedCut } from "@/lib/line-sync";
 import { whatsAppLink, whatsAppText } from "@/lib/reminder-text";
 
 export const DUE_AHEAD_DAYS = 7;

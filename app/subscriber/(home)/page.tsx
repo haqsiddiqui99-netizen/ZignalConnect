@@ -7,6 +7,7 @@ import { MIN_PASSWORD, PASSWORD_HINT } from "@/lib/password-rule";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, StatusPill } from "@/components/ui";
 import { billCycleLabel, nextRenewalDate } from "@/lib/bill-cycle";
+import { lineStuck } from "@/lib/line-sync";
 import { openBill } from "@/lib/balance";
 import {
   connectionId,
@@ -92,8 +93,9 @@ export default async function PortalHome({
   const reminders = listReminders(person.id);
   const offers = listCustomerOffers(person.id);
   const bill = openBill(person);
-  const live =
-    bill.covered && person.status !== "write_off"
+  const live = person.status === "active" && lineStuck(person)
+    ? { title: "Your line is not on yet", body: `Your account is active, but the network has not turned your line on. It is tried again every hour. If it stays off, contact ${session.brandName}.` }
+    : bill.covered && person.status !== "write_off"
       ? { title: "Payment received", body: `Your payments cover this bill. ${person.status === "active" ? `It renews by itself on ${formatDate(person.renew_date)}.` : `${session.brandName} will close it and move the renewal.`}` }
       : billingReminder(person.status, person.renew_date, person.plan_name, bill.balance, person.bill_cycle, person.promise_on);
 
