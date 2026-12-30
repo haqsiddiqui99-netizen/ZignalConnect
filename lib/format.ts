@@ -11,6 +11,12 @@ export function indiaTime(at = Date.now()) {
   return { date, clock: clock.slice(0, 8), hour: Number(clock.slice(0, 2)) };
 }
 
+/** Reminders go out between 9 am and 8 pm in India, whatever clock the server runs on. */
+export function reminderHours(at = Date.now()) {
+  const { hour } = indiaTime(at);
+  return hour >= 9 && hour < 20;
+}
+
 /** The moment a stored "2026-01-31 18:05" stands for. */
 export function stampMillis(stamp: string) {
   const [date, time = "00:00"] = stamp.split(" ");

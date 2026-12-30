@@ -1,6 +1,6 @@
 import { one, run } from "@/lib/db";
 import { listDues, type DueRow } from "@/lib/dues";
-import { nowStamp, todayISO } from "@/lib/format";
+import { nowStamp, reminderHours, todayISO } from "@/lib/format";
 import { whatsAppReminderText, whatsAppReminderValues } from "@/lib/reminder-text";
 import { sendWhatsAppReminder, whatsAppFailure, whatsAppRemindersReady } from "@/lib/whatsapp";
 
@@ -84,15 +84,9 @@ export async function sendWhatsAppReminders(jobs: WhatsAppJob[]): Promise<WhatsA
   return result;
 }
 
-/** Messages go out between 9 am and 8 pm in India, whatever clock the server runs on. */
-export function whatsAppHours(now = new Date()) {
-  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: "Asia/Kolkata" }).format(now));
-  return hour >= 9 && hour < 20;
-}
-
 /** The daily run for a desk that turned it on: 3 days before the due date, and on the day. */
 export async function issueWhatsAppReminders(provider: { id: number; name: string; whatsapp_auto: number }, now = new Date()): Promise<WhatsAppRun> {
-  if (!provider.whatsapp_auto || !whatsAppRemindersReady() || !whatsAppHours(now)) return { sent: 0, skipped: 0, failed: 0, detail: "" };
+  if (!provider.whatsapp_auto || !whatsAppRemindersReady() || !reminderHours(now.getTime())) return { sent: 0, skipped: 0, failed: 0, detail: "" };
   const jobs = listDues(provider.id, provider.name)
     .filter((row) => row.whatsappLink && row.status !== "disconnected" && (row.days === 3 || row.days === 0))
     .map((row) => ({ ...dueJob(row, provider.name), stage: row.days === 3 ? "wa_soon" : "wa_due", cycleDate: row.dueOn }));

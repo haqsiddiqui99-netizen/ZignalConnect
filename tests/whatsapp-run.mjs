@@ -23,9 +23,9 @@ const accept = () => ({ status: 200, body: { messages: [{ id: `wamid.${(made += 
 const refuse = (code) => () => ({ status: 400, body: { error: { code } } });
 
 const { getDb } = await import("../lib/db.ts");
-const { addDays, todayISO } = await import("../lib/format.ts");
+const { reminderHours, addDays, todayISO } = await import("../lib/format.ts");
 const { listDues, whatsAppableDues } = await import("../lib/dues.ts");
-const { applyWhatsAppStatuses, dueJob, issueWhatsAppReminders, sendWhatsAppReminders, whatsAppHours } = await import("../lib/whatsapp-reminders.ts");
+const { applyWhatsAppStatuses, dueJob, issueWhatsAppReminders, sendWhatsAppReminders } = await import("../lib/whatsapp-reminders.ts");
 const { whatsAppChallenge, whatsAppSignatureValid } = await import("../lib/whatsapp.ts");
 
 const db = getDb();
@@ -62,7 +62,7 @@ out.to = calls.map((call) => call.body.to).sort();
 out.expected = [people[1], people[2]].map((id) => `9198200911${String(id).padStart(2, "0")}`).sort();
 out.call = calls[0];
 out.history = db.prepare("SELECT body FROM reminders ORDER BY id LIMIT 1").get().body;
-out.hours = ["03:29", "03:30", "14:29", "14:30"].map((time) => whatsAppHours(new Date(`${today}T${time}:00Z`)));
+out.hours = ["03:29", "03:30", "14:29", "14:30"].map((time) => reminderHours(Date.parse(`${today}T${time}:00Z`)));
 
 // A click by two people at once sends one message.
 const before = calls.length;

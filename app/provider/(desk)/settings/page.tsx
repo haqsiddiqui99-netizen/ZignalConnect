@@ -262,8 +262,10 @@ export default async function DeskSettings({
       <article className="card">
         <h2>Renewal reminders</h2>
         <p className="fine">
-          One email goes 3 days before the due date, and one on the due date, even when nobody opens the desk. A copy
-          stays on the subscriber portal. A line that is already paid does not get either note. Use {"{name}"}, {"{plan}"},{" "}
+          One email goes 3 days before the due date, and one on the due date, between 9 am and 8 pm, even when nobody
+          opens the desk. A copy stays on the subscriber portal. A promise to pay moves both to the promised date. Nobody
+          gets one after paying, or while their UPI payment waits for you to confirm it. The standard due-date message
+          warns about disconnection only if Disconnect on non-pay is on for that line. Use {"{name}"}, {"{plan}"},{" "}
           {"{date}"}, {"{amount}"}, and {"{isp}"} where the subscriber's details should appear. A new subscriber also gets a
           welcome email with their sign-in details.{" "}
           {whatsAppAuto ? "The WhatsApp reminder uses wording approved by Meta, so the messages below are for email." : "Message and WhatsApp are not connected yet."}

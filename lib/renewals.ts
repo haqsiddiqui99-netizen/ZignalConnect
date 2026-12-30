@@ -1,8 +1,9 @@
 import { billCycleLabel } from "@/lib/bill-cycle";
 import { openBill } from "@/lib/balance";
 import { many, one, run } from "@/lib/db";
+import { listDues } from "@/lib/dues";
 import { BILL_TERMS, CATALOG, allows, isBillTerm, isProductPlan, termQuote, type BillTerm, type ProductPlan } from "@/lib/entitlements";
-import { addDays, addMonths, daysUntil, formatDate, formatInr, formatSpeed, isDate, nowStamp, todayISO } from "@/lib/format";
+import { addDays, addMonths, daysUntil, formatDate, formatInr, formatSpeed, isDate, nowStamp, reminderHours, todayISO } from "@/lib/format";
 import { mailConfigured, renewalMail, sendMail, sendMailBatch, type MailJob } from "@/lib/mail";
 import { cutUnpaidLines, settleExpiredDeskPromises, settleExpiredPromises } from "@/lib/promise-pay";
 import { deskMailSettings, getPlatformProfile, getProvider, getSubscriber } from "@/lib/queries";
@@ -14,19 +15,14 @@ function deskFeeText(fee: number) {
   return added ? `${formatInr(fee)} + GST ${formatInr(added.tax)}` : formatInr(fee);
 }
 
-type DueLine = {
-  id: number;
-  renew_date: string;
-  status: string;
-  reminders: number;
-  name: string;
-};
+/** The end of the standard due-date message. Left out for a line that stays on when a bill is not paid. */
+const CUT_WARNING = " If the bill is not paid, the connection will be disconnected.";
 
 export const REMINDER_DEFAULTS = {
   soonTitle: "Renewal in 3 days",
   soonBody: "{plan} renews on {date}. The amount due is {amount}. Please pay within the next 3 days.",
   dueTitle: "Last day to pay",
-  dueBody: "Today, {date}, is the last day to pay {amount} for {plan}. If the bill is not paid, the connection will be disconnected.",
+  dueBody: `Today, {date}, is the last day to pay {amount} for {plan}.${CUT_WARNING}`,
 };
 
 function fillReminder(
@@ -66,61 +62,48 @@ export function postOnboardingMessage(customerId: number, providerId: number) {
   );
 }
 
-export async function issueRenewalReminders(providerId: number) {
+/**
+ * The automatic emails: 3 days before the due date, and on the day. Payments due decides who owes what, so a promise moves
+ * the date, and nobody is asked to pay again while a UPI payment waits for the desk to confirm it.
+ */
+export async function issueRenewalReminders(providerId: number, at = Date.now()) {
   const provider = getProvider(providerId);
-  if (!provider || !allows(provider.product_plan, "renewalReminders")) return { emailed: 0, failed: 0 };
+  if (!provider || provider.closed_at || !allows(provider.product_plan, "renewalReminders")) return { emailed: 0, failed: 0 };
+  if (!mailConfigured() || !reminderHours(at)) return { emailed: 0, failed: 0 };
 
-  const lines = many<DueLine>(
-    `SELECT c.id, c.renew_date, c.status, c.reminders, u.name
-     FROM customers c
-     JOIN users u ON u.id = c.user_id
-     WHERE u.provider_id = ?`,
-    providerId,
-  );
   // First decide who is due a reminder, then send them all together. Sending one at a time made a big ISP wait minutes.
   const queue: Array<{ lineId: number; stage: string; cycleDate: string; title: string; body: string; email: string; job: MailJob }> = [];
-  if (!mailConfigured()) return { emailed: 0, failed: 0 };
-  for (const line of lines) {
-    if (!line.reminders) continue;
-    if (line.status === "suspended" || line.status === "disconnected" || line.status === "write_off") continue;
-    const days = daysUntil(line.renew_date);
-    const stage = days === 3 ? "soon" : days === 0 ? "due" : null;
+  for (const row of listDues(providerId, provider.name)) {
+    if (row.hold || row.status === "disconnected") continue;
+    const stage = row.days === 3 ? "soon" : row.days === 0 ? "due" : null;
     if (!stage) continue;
-    const existing = one(
-      "SELECT id FROM reminders WHERE customer_id = ? AND stage = ? AND cycle_date = ?",
-      line.id,
-      stage,
-      line.renew_date,
-    );
-    if (existing) continue;
-    const billed = amountDue(line.id, providerId);
-    if (!billed || billed.due <= 0) continue;
+    if (one("SELECT id FROM reminders WHERE customer_id = ? AND stage = ? AND cycle_date = ?", row.id, stage, row.dueOn)) continue;
     const fields = {
-      name: line.name,
-      plan: billed.person.plan_name,
-      date: formatDate(line.renew_date),
-      amount: formatInr(billed.due),
+      name: row.name,
+      plan: row.planName,
+      date: formatDate(row.dueOn),
+      amount: formatInr(row.balance),
       isp: provider.name,
     };
+    const own = stage === "soon" ? provider.reminder_soon_body : provider.reminder_due_body;
+    let template = own || (stage === "soon" ? REMINDER_DEFAULTS.soonBody : REMINDER_DEFAULTS.dueBody);
+    // Saving the settings page keeps the standard message as the desk's own, so it is known by its words.
+    if (template === REMINDER_DEFAULTS.dueBody && !row.cutsOff) template = template.replace(CUT_WARNING, "");
     const title = fillReminder(
       (stage === "soon" ? provider.reminder_soon_title : provider.reminder_due_title) ||
         (stage === "soon" ? REMINDER_DEFAULTS.soonTitle : REMINDER_DEFAULTS.dueTitle),
       fields,
     ).slice(0, 80);
-    const body = fillReminder(
-      (stage === "soon" ? provider.reminder_soon_body : provider.reminder_due_body) ||
-        (stage === "soon" ? REMINDER_DEFAULTS.soonBody : REMINDER_DEFAULTS.dueBody),
-      fields,
-    ).slice(0, 400);
+    const body = fillReminder(template, fields).slice(0, 400);
     const mail = renewalMail({ ispName: provider.name, signoff: provider.name, title, body });
     queue.push({
-      lineId: line.id,
+      lineId: row.id,
       stage,
-      cycleDate: line.renew_date,
+      cycleDate: row.dueOn,
       title,
       body,
-      email: billed.person.email,
-      job: { to: billed.person.email, subject: mail.subject, text: mail.text, html: mail.html },
+      email: row.email,
+      job: { to: row.email, subject: mail.subject, text: mail.text, html: mail.html },
     });
   }
 
@@ -173,9 +156,9 @@ export function postDeskWelcome(providerId: number, title: string, body: string)
   );
 }
 
-export async function issueDeskFeeReminders(providerId: number) {
+export async function issueDeskFeeReminders(providerId: number, at = Date.now()) {
   const settings = deskMailSettings();
-  if (!settings.on) return { emailed: 0, failed: 0 };
+  if (!settings.on || !reminderHours(at)) return { emailed: 0, failed: 0 };
   const provider = getProvider(providerId);
   if (!provider || provider.closed_at) return { emailed: 0, failed: 0 };
   const owner = one<{ email: string; name: string }>(

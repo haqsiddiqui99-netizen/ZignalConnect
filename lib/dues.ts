@@ -38,6 +38,8 @@ export type DueRow = {
   partPaid: number;
   balance: number;
   hold: DueHold;
+  /** Not paying turns the line off, by the subscriber's own setting or because a promise turned it back on. */
+  cutsOff: boolean;
   /** When WhatsApp last carried a reminder. Empty when the last one failed. */
   whatsappAt: string;
   /** How: "" is opened by staff to send themselves; otherwise the app sent it, and this is Meta's latest word. */
@@ -141,6 +143,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
       partPaid,
       balance,
       hold,
+      cutsOff: person.disconnect_unpaid === 1 || (promised && person.promise_was_down === 1),
       whatsappAt: whatsapp && whatsapp.status !== "failed" ? whatsapp.at : "",
       whatsappStatus: whatsapp?.status ?? "",
       whatsappError: whatsapp?.error ?? "",
