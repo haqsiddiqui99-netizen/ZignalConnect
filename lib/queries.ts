@@ -1,5 +1,6 @@
 import { settleDueDesks } from "@/lib/desk-close";
 import { many, one, run } from "@/lib/db";
+import { expectedRevenue } from "@/lib/expected-revenue";
 import { open } from "@/lib/secret-box";
 import type { SupportFollowup, SupportRequest } from "@/lib/support";
 import { CATALOG, OVERAGE_RATE, STAFF_OVERAGE_RATE, customerLimit, isBillTerm, isProductPlan, overflowLimit, staffLimit, termQuote, type ProductPlan } from "@/lib/entitlements";
@@ -905,12 +906,6 @@ export function dashboard(providerId: number) {
     providerId,
     today,
   );
-  const booked = one<{ n: number }>(
-    `SELECT COALESCE(SUM(p.price), 0) AS n
-     FROM customers c JOIN plans p ON p.id = c.plan_id
-     WHERE ${scope} AND c.status = 'active'`,
-    providerId,
-  );
   const collected = one<{ n: number }>(
     `SELECT COALESCE(SUM(pay.amount), 0) AS n
      FROM payments pay
@@ -929,7 +924,7 @@ export function dashboard(providerId: number) {
     active: active?.n ?? 0,
     due: due?.n ?? 0,
     overdue: overdue?.n ?? 0,
-    booked: booked?.n ?? 0,
+    booked: expectedRevenue(providerId, today).monthly,
     collected: collected?.n ?? 0,
     renewals,
     recent: listPayments({ providerId }).slice(0, 6),
@@ -1112,16 +1107,7 @@ export function providerRevenue(providerId: number, range?: { from: string; to: 
   const lastStart = addMonths(start, -1);
   const current = collectedBetween(providerId, start, next);
   const past = collectedBetween(providerId, lastStart, start);
-  const expected =
-    one<{ n: number }>(
-      `SELECT COALESCE(SUM(p.price), 0) AS n
-       FROM customers c
-       JOIN users u ON u.id = c.user_id
-       JOIN plans p ON p.id = c.plan_id
-       WHERE u.provider_id = ? AND c.status = 'active' AND c.renew_date >= ?`,
-      providerId,
-      next,
-    )?.n ?? 0;
+  const expected = expectedRevenue(providerId).nextMonth;
   const from = range?.from ?? `${start.slice(0, 4)}-01-01`;
   const to = range?.to ?? next;
   const series: RevenuePoint[] = [];
@@ -1139,7 +1125,7 @@ export function providerRevenue(providerId: number, range?: { from: string; to: 
     cursor = monthEnd;
     if (series.length > 36) break;
   }
-  if (!range || range.ahead) series.push({ label: "Ahead", amount: expected, expected: true });
+  if (!range || range.ahead) series.push({ label: "Next month", amount: expected, expected: true });
   return { current, past, expected, series, from, to };
 }
 

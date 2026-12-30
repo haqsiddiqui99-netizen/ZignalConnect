@@ -1,12 +1,9 @@
-import { OPEN_PART_PAYMENT } from "@/lib/balance";
+import { billParts } from "@/lib/bill-parts";
 import { invoiceFor } from "@/lib/charges";
 import { many, one, run } from "@/lib/db";
 import { addDays, daysUntil, formatDate, formatInr, isDate, nowStamp, todayISO } from "@/lib/format";
 import {
   subscriberSelect,
-  type CustomerCharge,
-  type CustomerDiscount,
-  type CustomerExtraPlan,
   type Subscriber,
 } from "@/lib/queries";
 import { whatsAppLink, whatsAppText } from "@/lib/reminder-text";
@@ -77,16 +74,6 @@ function dueMessage(input: { name: string; isp: string; plan: string; dueOn: str
   return { title, body, whatsapp: whatsAppText(input.name, body, input.isp) };
 }
 
-function byCustomer<T extends { customer_id: number }>(rows: T[]) {
-  const map = new Map<number, T[]>();
-  for (const row of rows) {
-    const list = map.get(row.customer_id);
-    if (list) list.push(row);
-    else map.set(row.customer_id, [row]);
-  }
-  return map;
-}
-
 /**
  * Every subscriber with a bill that is overdue or due within a week, oldest first.
  * Paused and written-off lines are left out, as they are for the automatic emails.
@@ -99,27 +86,8 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
   const people = many<Subscriber>(`${subscriberSelect} WHERE ${inScope}`, ...params);
   if (people.length === 0) return [];
 
-  // One query per table for the whole list. A query per subscriber is slow on a big desk.
   const scope = `IN (SELECT c.id FROM customers c JOIN users u ON u.id = c.user_id WHERE ${inScope})`;
-  const charges = byCustomer(many<CustomerCharge>(`SELECT * FROM customer_charges WHERE customer_id ${scope} ORDER BY id`, ...params));
-  const discounts = byCustomer(many<CustomerDiscount>(`SELECT * FROM customer_discounts WHERE customer_id ${scope} ORDER BY id`, ...params));
-  const extraPlans = byCustomer(
-    many<CustomerExtraPlan>(
-      `SELECT e.id, e.customer_id, e.plan_id, e.label, CASE WHEN e.label <> '' THEN e.label ELSE p.name END AS plan_name, p.price, e.bill_cycle, e.amount, e.tax_included, e.tax_percent, e.activated_on, e.renews_on
-       FROM customer_extra_plans e JOIN plans p ON p.id = e.plan_id
-       WHERE e.customer_id ${scope} ORDER BY e.id`,
-      ...params,
-    ),
-  );
-  const parts = new Map(
-    many<{ id: number; n: number }>(
-      `SELECT pay.customer_id AS id, SUM(pay.amount) AS n
-       FROM payments pay
-       WHERE ${OPEN_PART_PAYMENT} AND pay.customer_id ${scope}
-       GROUP BY pay.customer_id`,
-      ...params,
-    ).map((row) => [row.id, row.n]),
-  );
+  const parts = billParts(scope, params);
   const claims = new Set(
     many<{ id: number }>("SELECT customer_id AS id FROM upi_claims WHERE provider_id = ? AND status = 'pending'", providerId).map((row) => row.id),
   );
@@ -135,16 +103,16 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
 
   const rows: DueRow[] = [];
   for (const person of people) {
-    const bill = invoiceFor(person, charges.get(person.id) ?? [], {
-      discounts: discounts.get(person.id),
-      extraPlans: extraPlans.get(person.id),
+    const bill = invoiceFor(person, parts.charges.get(person.id) ?? [], {
+      discounts: parts.discounts.get(person.id),
+      extraPlans: parts.extraPlans.get(person.id),
     }).due;
     if (bill <= 0) continue;
     const promised = isDate(person.promise_on) && person.promise_on >= today;
     const dueOn = promised ? person.promise_on : person.renew_date;
     const days = daysUntil(dueOn);
     if (days > DUE_AHEAD_DAYS) continue;
-    const partPaid = parts.get(person.id) ?? 0;
+    const partPaid = parts.partPaid.get(person.id) ?? 0;
     const balance = Math.max(0, bill - partPaid);
     const hold: DueHold = claims.has(person.id) ? "claim" : balance === 0 ? "covered" : person.reminders ? "" : "off";
     const message = dueMessage({

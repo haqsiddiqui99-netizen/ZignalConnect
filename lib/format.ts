@@ -72,11 +72,20 @@ export function dueLabel(iso: string) {
 const dayFormat = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
 const rupeeFormats = new Map<number, Intl.NumberFormat>();
 
+// Pages that work out thousands of bills write the same few dates over and over, and the formatter is slow.
+const dayText = new Map<string, string>();
+
 export function formatDate(iso: string) {
-  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  const day = iso.slice(0, 10);
+  const known = dayText.get(day);
+  if (known !== undefined) return known;
+  const [y, m, d] = day.split("-").map(Number);
   const date = new Date(y, m - 1, d);
   // The shared formatter throws on a blank date. A page should not fail over one.
-  return Number.isNaN(date.getTime()) ? "Invalid Date" : dayFormat.format(date);
+  const text = Number.isNaN(date.getTime()) ? "Invalid Date" : dayFormat.format(date);
+  if (dayText.size >= 5000) dayText.clear();
+  dayText.set(day, text);
+  return text;
 }
 
 export function formatStamp(stamp: string) {

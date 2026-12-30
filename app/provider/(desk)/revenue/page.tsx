@@ -133,13 +133,16 @@ export default async function PaymentsPage({
               <b>{formatInr(revenue.past)}</b>
             </article>
             <article className="stat">
-              <span>Future renewals</span>
+              <span>Due next month</span>
               <b>{formatInr(revenue.expected)}</b>
             </article>
           </section>
           <article className="card">
             <h2>Collections</h2>
             <RevenueChart points={revenue.series} />
+            <p className="fine">
+              Next month is what active subscribers will be billed then, if the bills before it are paid.
+            </p>
           </article>
         </>
       ) : (
