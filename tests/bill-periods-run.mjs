@@ -2,7 +2,7 @@
 const { getDb, run } = await import("../lib/db.ts");
 const { applyPayment, closeBill, openBill } = await import("../lib/balance.ts");
 const { firstRenewal, renewalAfterEdit } = await import("../lib/bill-cycle.ts");
-const { extraPlanSettlement } = await import("../lib/charges.ts");
+const { lineSettlement } = await import("../lib/charges.ts");
 const { listDues } = await import("../lib/dues.ts");
 const { addDays, todayISO } = await import("../lib/format.ts");
 const { renewalAfterPayment } = await import("../lib/off-days.ts");
@@ -122,8 +122,9 @@ const leaving = person({ cycle: "monthly", amount: 700, installed: "2025-01-05",
 leaving.extra("monthly", 300, "2026-04-05");
 const plan = listCustomerExtraPlans(leaving.id)[0];
 const settle = (day) => {
-  const { incomplete, cycleDays, usedDays, prorate, finished } = extraPlanSettlement(leaving.now(), plan, day);
-  return { incomplete, cycleDays, usedDays, prorate, finished };
+  const { ended, running } = lineSettlement(leaving.now(), plan, day);
+  const sum = (lines) => lines.reduce((total, line) => total + line.planAmount, 0);
+  return { cycleDays: running?.cycleDays, usedDays: running?.usedDays, prorate: running ? sum(running.prorate) : 0, finished: sum(ended) };
 };
 out.leaving = { running: settle("2026-03-14"), ended: settle("2026-04-08"), prepaid: settle("2026-02-20") };
 

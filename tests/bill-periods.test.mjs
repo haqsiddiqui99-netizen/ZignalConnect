@@ -61,9 +61,10 @@ test("payments due shows the same amount as the bill", () => {
 });
 
 test("disconnecting an extra plan counts the running period only", () => {
-  assert.deepEqual(out.leaving.running, { incomplete: true, cycleDays: 31, usedDays: 10, prorate: 97, finished: 0 });
-  assert.equal(out.leaving.ended.finished, 300);
-  assert.deepEqual([out.leaving.prepaid.incomplete, out.leaving.prepaid.finished], [false, 0]);
+  assert.deepEqual(out.leaving.running, { cycleDays: 31, usedDays: 10, prorate: 97, finished: 0 });
+  // The period that ended is owed in full, and 5 to 8 April is a new one: 4 of 30 days.
+  assert.deepEqual(out.leaving.ended, { cycleDays: 30, usedDays: 4, prorate: 40, finished: 300 });
+  assert.deepEqual(out.leaving.prepaid, { prorate: 0, finished: 0 });
 });
 
 test("changing a cycle or adding a line picks the next renewal after the last bill", () => {
@@ -86,6 +87,9 @@ test("an older database gets renewal dates once, without charging again for past
     const { id, plan_id: planId } = db.prepare("SELECT id, plan_id FROM customers LIMIT 1").get();
     for (const table of ["customers", "customer_extra_plans", "customer_charges"]) {
       db.exec(`DROP TRIGGER ${table}_bill_day; DROP TRIGGER ${table}_bill_day_new; ALTER TABLE ${table} DROP COLUMN bill_day`);
+    }
+    for (const table of ["customer_extra_plans", "customer_charges"]) {
+      db.exec(`DROP TRIGGER ${table}_bill_from; ALTER TABLE ${table} DROP COLUMN bill_from; ALTER TABLE ${table} DROP COLUMN plan_parts`);
     }
     db.exec("ALTER TABLE customer_charges DROP COLUMN renews_on; DELETE FROM customer_charges; DELETE FROM customer_extra_plans");
     db.prepare("UPDATE customers SET bill_cycle = 'monthly', installation_date = '2025-01-05', renew_date = '2026-03-05' WHERE id = ?").run(id);

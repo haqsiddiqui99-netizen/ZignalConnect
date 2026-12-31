@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 22;
+const SCHEMA = 23;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -1348,6 +1348,14 @@ function ensureBillDays(db: DatabaseSync) {
   db.exec(`CREATE TRIGGER IF NOT EXISTS customers_bill_from AFTER UPDATE OF renew_date ON customers WHEN NEW.renew_date <> OLD.renew_date AND NEW.bill_from <> '' BEGIN
     UPDATE customers SET bill_from = '' WHERE id = NEW.id;
   END`);
+  // Extra plans and recurring charges that were changed during a bill, as the main plan has it.
+  for (const table of ["customer_extra_plans", "customer_charges"]) {
+    const columns = columnNames(db, table);
+    for (const name of ["bill_from", "plan_parts"]) if (!columns.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
+    db.exec(`CREATE TRIGGER IF NOT EXISTS ${table}_bill_from AFTER UPDATE OF renews_on ON ${table} WHEN NEW.renews_on <> OLD.renews_on AND NEW.bill_from <> '' BEGIN
+      UPDATE ${table} SET bill_from = '' WHERE id = NEW.id;
+    END`);
+  }
   for (const { table, due, start } of BILL_DAYS) {
     const day = (value: string) => `CAST(substr(${value}, 9, 2) AS INTEGER)`;
     const now = day(`NEW.${due}`);

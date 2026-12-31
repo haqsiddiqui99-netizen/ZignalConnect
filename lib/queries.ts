@@ -283,11 +283,14 @@ export type CustomerCharge = {
   /** The next renewal of a charge with its own cycle. Empty for a one-time charge, or one on every bill. */
   renews_on: string;
   bill_day: number;
+  /** As on a subscriber, for this charge alone. */
+  bill_from: string;
+  plan_parts: string;
 };
 
 export function listCustomerCharges(customerId: number) {
   return many<CustomerCharge>(
-    "SELECT id, customer_id, kind, label, frequency, bill_cycle, amount, billed, tax_included, tax_percent, activated_on, renews_on, bill_day FROM customer_charges WHERE customer_id = ? ORDER BY id",
+    "SELECT id, customer_id, kind, label, frequency, bill_cycle, amount, billed, tax_included, tax_percent, activated_on, renews_on, bill_day, bill_from, plan_parts FROM customer_charges WHERE customer_id = ? ORDER BY id",
     customerId,
   );
 }
@@ -324,11 +327,13 @@ export type CustomerExtraPlan = {
   activated_on: string;
   renews_on: string;
   bill_day: number;
+  bill_from: string;
+  plan_parts: string;
 };
 
 export function listCustomerExtraPlans(customerId: number) {
   return many<CustomerExtraPlan>(
-    `SELECT e.id, e.customer_id, e.plan_id, e.label, CASE WHEN e.label <> '' THEN e.label ELSE p.name END AS plan_name, p.price, e.bill_cycle, e.amount, e.tax_included, e.tax_percent, e.activated_on, e.renews_on, e.bill_day
+    `SELECT e.id, e.customer_id, e.plan_id, e.label, CASE WHEN e.label <> '' THEN e.label ELSE p.name END AS plan_name, p.price, e.bill_cycle, e.amount, e.tax_included, e.tax_percent, e.activated_on, e.renews_on, e.bill_day, e.bill_from, e.plan_parts
      FROM customer_extra_plans e
      JOIN plans p ON p.id = e.plan_id
      WHERE e.customer_id = ?

@@ -1,5 +1,5 @@
-import { billCycleLabel, billedPeriod, cycleAmount, cyclesBetween, daySpan, incompleteCycleCharge, isBillCycle, periodStart, periodsOnBill, type BillClock } from "@/lib/bill-cycle";
-import { formatDate, formatInr, isDate } from "@/lib/format";
+import { billCycleLabel, billedPeriod, cycleAmount, cyclesBetween, cyclesFrom, daySpan, isBillCycle, periodsOnBill, type BillClock } from "@/lib/bill-cycle";
+import { addDays, formatDate, formatInr, isDate } from "@/lib/format";
 import { invoiceTotals, plainTotals, showsGst, type BillLine, type InvoiceTotals } from "@/lib/tax";
 
 export const CHARGE_KINDS = [
@@ -174,6 +174,9 @@ type BillCharge = {
   tax_percent?: number;
   activated_on?: string;
   renews_on?: string;
+  bill_day?: number;
+  bill_from?: string;
+  plan_parts?: string;
 };
 
 export type BillDiscount = {
@@ -451,6 +454,9 @@ export type StoredExtraPlan = {
   activated_on?: string;
   renews_on?: string;
   bill_day?: number;
+  /** These two are as on `BillPerson`, for this line alone. */
+  bill_from?: string;
+  plan_parts?: string;
 };
 
 /** What the main plan is billed for one of its periods. */
@@ -496,14 +502,100 @@ export function linePeriods(person: BillPerson, line: OwnLine & { frequency?: st
   return periodsOnBill(line.renews_on || person.renew_date || "", line.bill_cycle, billClock(person), lineDay(person, line));
 }
 
-/** What is owed when an extra plan is disconnected: `finished` for periods that have ended unpaid, or a choice for the one still running. */
-export function extraPlanSettlement(person: BillPerson, plan: StoredExtraPlan, today: string) {
-  const activated = plan.activated_on || person.installation_date || today;
-  const renews = plan.renews_on || person.renew_date || today;
-  const start = periodStart(activated, renews, plan.bill_cycle, lineDay(person, plan));
-  const amount = extraPlanAmount(plan);
-  const periods = periodsOnBill(renews, plan.bill_cycle, { ...billClock(person), renews: today, day: 0 }, lineDay(person, plan));
-  return { ...incompleteCycleCharge(start, renews, today, amount), start, renews, notStarted: today < activated, periods, finished: amount * periods };
+/** An extra plan, or a recurring charge, as it is stored. */
+export type StoredLine = OwnLine & Pick<StoredExtraPlan, "plan_id" | "bill_from" | "plan_parts" | "amount"> & {
+  plan_name?: string;
+  label?: string;
+  price?: number;
+  tax_included?: number;
+  tax_percent?: number;
+};
+
+/**
+ * An extra plan or a recurring charge seen as a main plan of its own, so that one set of rules shares out the days of all three.
+ * A charge set to every bill has the bill's own dates. The result is a plain object, which can be sent to the browser.
+ */
+export function lineAsPlan(person: BillPerson, line: StoredLine): BillPerson & { plan_id: number; plan_label: string } {
+  const own = Boolean(line.bill_cycle);
+  const cycle = line.bill_cycle || person.plan_cycle || person.bill_cycle;
+  return {
+    price: line.price ?? 0,
+    plan_id: line.plan_id ?? 0,
+    plan_name: line.plan_name ?? line.label ?? "",
+    plan_label: line.plan_name === undefined ? "" : (line.label ?? ""),
+    plan_amount: line.amount ?? 0,
+    plan_cycle: cycle,
+    bill_cycle: cycle,
+    plan_frequency: "recurring",
+    plan_billed: 0,
+    plan_tax_included: line.tax_included ?? 1,
+    plan_tax_percent: line.tax_percent ?? 0,
+    invoice_tax_included: 1,
+    invoice_tax_percent: 0,
+    installation_date: line.activated_on || person.installation_date || "",
+    renew_date: (own && line.renews_on) || person.renew_date || "",
+    bill_day: own ? lineDay(person, line) : person.bill_day,
+    bill_from: line.bill_from || (own ? "" : person.bill_from) || "",
+    plan_parts: line.plan_parts ?? "",
+  };
+}
+
+type PlanLine = ReturnType<typeof mainPlanLines>[number];
+
+/** Joins the days of one plan that follow each other. */
+function joined(lines: PlanLine[]) {
+  const all: PlanLine[] = [];
+  for (const line of lines) {
+    const last = all.at(-1);
+    const same = last && last.period.to === line.period.from && last.planId === line.planId && last.planLine === line.planLine && last.planTaxIncluded === line.planTaxIncluded && last.planTaxPercent === line.planTaxPercent;
+    // Two prices of one plan stay apart, so everybody can see what changed.
+    if (same && last.price === line.price) all[all.length - 1] = { ...last, planAmount: last.planAmount + line.planAmount, period: { from: last.period.from, to: line.period.to } };
+    else all.push(line);
+  }
+  return all;
+}
+
+/** `count` periods of a line, each shared out between the prices it had. */
+export function linePlanLines(plan: BillPerson, count: number) {
+  const { renews, cycle, day } = billClock(plan);
+  const lines: PlanLine[] = [];
+  for (let at = 0; at < count; at += 1) {
+    const to = at === 0 ? renews : cyclesFrom(renews, cycle, at, day);
+    lines.push(...mainPlanLines({ ...plan, renew_date: to, bill_from: at === 0 ? plan.bill_from : cyclesFrom(renews, cycle, at - 1, day) }));
+  }
+  return joined(lines);
+}
+
+/** Whether a line had another price, or an unusual start, on a bill that is still open. */
+function wasChanged(plan: BillPerson, line: StoredLine) {
+  if (line.bill_from) return true;
+  if (!line.plan_parts) return false;
+  const { from } = openPeriod(plan);
+  return readPlanParts(line.plan_parts).some((part) => part.to > from);
+}
+
+/**
+ * What is owed when an extra plan or a recurring charge is taken off: `ended` for periods that are over and not paid,
+ * which stay on the bill, and `running` for the one in use, which the desk can bill in full, for the days used, or not at all.
+ * `until` is the day after the last one that was used.
+ */
+export function lineSettlement(person: BillPerson, line: StoredLine, today: string, until = addDays(today, 1)) {
+  const plan = lineAsPlan(person, line);
+  const { renews, cycle, day } = billClock(plan);
+  const { from } = openPeriod(plan);
+  if (!isDate(renews) || today < (plan.installation_date ?? "")) return { notStarted: isDate(renews), paidTo: "", ended: [], running: null };
+  if (today < from) return { notStarted: false, paidTo: from, ended: [], running: null };
+  let count = 0;
+  while (count < 5000 && cyclesFrom(renews, cycle, count, day) <= today) count += 1;
+  const to = cyclesFrom(renews, cycle, count, day);
+  const now = { ...plan, renew_date: to, bill_from: count === 0 ? plan.bill_from : cyclesFrom(renews, cycle, count - 1, day) };
+  const start = openPeriod(now).from;
+  return {
+    notStarted: false,
+    paidTo: from,
+    ended: linePlanLines(plan, count),
+    running: until <= start ? null : { from: start, to, usedDays: daySpan(start, until), cycleDays: daySpan(start, to), full: mainPlanLines(now), prorate: mainPlanLines(now, undefined, until < to ? until : "") },
+  };
 }
 
 function periodName(name: string, cycle: string, periods: number) {
@@ -511,7 +603,7 @@ function periodName(name: string, cycle: string, periods: number) {
 }
 
 /** The main plan on the open bill. A plan changed during the bill has a line for each plan, for the days it was in use. `until` stops it early. */
-export function mainPlanLines(person: BillPerson, name = person.plan_name, until = ""): (ExtraPlanBill & { period: Period })[] {
+export function mainPlanLines(person: BillPerson, name = person.plan_name, until = ""): (ExtraPlanBill & { period: Period; price: number })[] {
   const period = openPeriod(person);
   const { cycle, day } = billClock(person);
   const now = { planId: person.plan_id ?? 0, name, amount: mainPlanAmount(person), cycle, taxIncluded: person.plan_tax_included !== 0, taxPercent: person.plan_tax_percent };
@@ -535,6 +627,7 @@ export function mainPlanLines(person: BillPerson, name = person.plan_name, until
     planId: item.plan.planId,
     planLine: item.plan.name,
     planAmount: Math.round(item.plan.amount * share(item)),
+    price: item.plan.amount,
     planTaxIncluded: item.plan.taxIncluded,
     planTaxPercent: item.plan.taxPercent,
     period: { from: item.from, to: item.to },
@@ -574,12 +667,16 @@ function finalParts(person: BillPerson, charges: Parameters<typeof subscriberBil
   const share = paid ? 0 : usedPeriods(openPeriod(person), end, cycle, day);
   return {
     main: main.length > 0 ? main : [none],
-    extraPlans: (extra?.extraPlans ?? []).map((plan) => {
+    extraPlans: (extra?.extraPlans ?? []).flatMap((plan) => {
       const { periods, period } = own(plan);
-      return { planId: plan.plan_id, planLine: plan.plan_name, planAmount: Math.round(extraPlanAmount(plan) * periods), planTaxIncluded: plan.tax_included !== 0, planTaxPercent: plan.tax_percent, period };
+      const split = lineAsPlan(person, plan);
+      if (wasChanged(split, plan)) return paid ? [] : joined(finalPlanLines(split, undefined, end));
+      return { planId: plan.plan_id, price: extraPlanAmount(plan), planLine: plan.plan_name, planAmount: Math.round(extraPlanAmount(plan) * periods), planTaxIncluded: plan.tax_included !== 0, planTaxPercent: plan.tax_percent, period };
     }),
-    charges: charges.map((charge) => {
+    charges: charges.flatMap<DatedCharge>((charge) => {
       if (charge.frequency === "once") return { ...charge, activated_on: charge.activated_on || person.installation_date };
+      const split = lineAsPlan(person, charge);
+      if (wasChanged(split, charge)) return paid ? [] : joined(finalPlanLines(split, undefined, end)).map((line) => chargeLine(charge, line));
       const { periods, period } = own(charge);
       return { ...charge, amount: Math.round(charge.amount * periods), period };
     }),
@@ -588,6 +685,13 @@ function finalParts(person: BillPerson, charges: Parameters<typeof subscriberBil
       discount.mode === "percent" || discount.frequency === "once" ? discount : { ...discount, value: Math.round(discount.value * share) },
     ),
   };
+}
+
+type DatedCharge = BillCharge & { period?: Period };
+
+/** The days of a recurring charge at one price. */
+function chargeLine(charge: BillCharge, line: PlanLine) {
+  return { ...charge, label: line.planLine, amount: line.planAmount, taxIncluded: line.planTaxIncluded, taxPercent: line.planTaxPercent, period: line.period };
 }
 
 export function invoiceFor(
@@ -605,7 +709,10 @@ export function invoiceFor(
   const extraPlans = (extra?.extraPlans ?? []).flatMap((plan) => {
       const periods = linePeriods(person, plan);
       if (periods === 0) return [];
+      const split = lineAsPlan(person, plan);
+      if (wasChanged(split, plan)) return linePlanLines(split, periods);
       return {
+        price: extraPlanAmount(plan),
         planId: plan.plan_id,
         planLine: periodName(plan.plan_name, plan.bill_cycle, periods),
         planAmount: extraPlanAmount(plan) * periods,
@@ -618,9 +725,11 @@ export function invoiceFor(
     ...main,
     planAmount: billed ? 0 : main.planAmount,
     extraPlans: [...(billed ? [] : rest), ...extraPlans],
-    charges: charges.flatMap((charge) => {
+    charges: charges.flatMap<DatedCharge>((charge) => {
       const periods = linePeriods(person, charge);
       if (periods === 0) return [];
+      const split = charge.frequency === "once" ? null : lineAsPlan(person, charge);
+      if (split && wasChanged(split, charge)) return linePlanLines(split, periods).map((line) => chargeLine(charge, line));
       return {
         ...charge,
         label: periodName(charge.label, charge.bill_cycle ?? "", periods),

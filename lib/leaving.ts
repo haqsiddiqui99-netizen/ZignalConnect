@@ -98,8 +98,8 @@ export function bringBack(person: Subscriber, by: string, today = todayISO()) {
       const own = table === "customer_charges" ? " AND frequency <> 'once' AND bill_cycle <> ''" : "";
       for (const line of many<{ id: number; bill_cycle: string }>(`SELECT id, bill_cycle FROM ${table} WHERE customer_id = ?${own}`, person.id)) {
         const next = nextDue(today, line.bill_cycle);
-        run(`UPDATE ${table} SET renews_on = ? WHERE id = ?`, next, line.id);
-        run(`UPDATE ${table} SET bill_day = ? WHERE id = ?`, billDay(next, today), line.id);
+        run(`UPDATE ${table} SET renews_on = ?, plan_parts = '' WHERE id = ?`, next, line.id);
+        run(`UPDATE ${table} SET bill_from = '', bill_day = ? WHERE id = ?`, billDay(next, today), line.id);
       }
     }
     recordLeaving(person, by, `Left on ${person.left_on}`, "active");

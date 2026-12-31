@@ -1,4 +1,4 @@
-import { billDay, billedPeriod, firstRenewal, nextDue, renewalAfterInstallation } from "@/lib/bill-cycle";
+import { billDay, billedPeriod, firstRenewal, nextDue, renewalAfterInstallation, type BillClock } from "@/lib/bill-cycle";
 import { billClock, mainPlanAmount, openPeriod, readPlanParts, type BillPerson, type PlanPart } from "@/lib/charges";
 import { isDate } from "@/lib/format";
 
@@ -13,9 +13,10 @@ const same = (a: Plan, b: Plan) => a.planId === b.planId && a.amount === b.amoun
  * What a new main plan or price does to the bills. The new plan starts today, or on a new activation date inside the open bill,
  * and the days before it stay on the old plan, also on bills that ended and are not paid yet.
  * With `fix` the price was wrong from the start of the plan in use, so nothing is split.
+ * `account` is given for an extra plan or a recurring charge (see `lineAsPlan`): the bill of the main plan, which it is billed along with.
  * This runs in the browser too, for the preview. `after` is the subscriber as they will be saved.
  */
-export function planChange<T extends BillPerson>(person: T, next: NextPlan, today: string, fix = false) {
+export function planChange<T extends BillPerson>(person: T, next: NextPlan, today: string, fix = false, account?: BillClock) {
   const due = person.renew_date ?? "";
   const installed = person.installation_date ?? "";
   const bill = billClock(person);
@@ -37,15 +38,16 @@ export function planChange<T extends BillPerson>(person: T, next: NextPlan, toda
   let renews = due;
   let billFrom = person.bill_from ?? "";
   if (next.activated !== installed || !isDate(due)) {
-    renews = renewalAfterInstallation(next.activated, next.cycle, today);
+    renews = account ? firstRenewal(next.activated, next.cycle, account) : renewalAfterInstallation(next.activated, next.cycle, today);
     billFrom = restarts ? from : "";
   } else if (next.cycle !== bill.cycle) {
     if (split && due <= today) {
       // Every bill that has ended is due now, as one, on the old plan. The new cycle follows it.
-      for (let later = nextDue(renews, bill.cycle, 0, bill.day); later <= today; later = nextDue(renews, bill.cycle, 0, bill.day)) renews = later;
+      // An extra line stays on the bill it is on, and the days up to today keep the old price by themselves.
+      if (!account) for (let later = nextDue(renews, bill.cycle, 0, bill.day); later <= today; later = nextDue(renews, bill.cycle, 0, bill.day)) renews = later;
     } else {
       // Nothing was due yet, so a shorter cycle does not make bills for the days behind us.
-      renews = firstRenewal(next.activated, next.cycle, split ? { ...bill, from: from > today ? from : today } : bill);
+      renews = firstRenewal(next.activated, next.cycle, split ? { ...bill, from: from > today ? from : today } : (account ?? bill));
     }
     billFrom = split ? from : "";
   }

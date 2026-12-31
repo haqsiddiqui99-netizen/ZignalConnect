@@ -68,16 +68,6 @@ export function daySpan(start: string, end: string) {
   return Math.round((new Date(ye, me - 1, de).getTime() - new Date(ys, ms - 1, ds).getTime()) / 86_400_000);
 }
 
-export function incompleteCycleCharge(activated: string, renews: string, today: string, amount: number) {
-  const cycleDays = daySpan(activated, renews);
-  const valid = cycleDays > 0;
-  const incomplete = valid && today >= activated && today < renews;
-  const usedDays = !valid || today < activated ? 0 : Math.min(cycleDays, daySpan(activated, today) + 1);
-  const full = Math.max(0, amount);
-  const prorate = valid ? Math.round((full * usedDays) / cycleDays) : 0;
-  return { incomplete, cycleDays: Math.max(0, cycleDays), usedDays, full, prorate };
-}
-
 const dayOf = (iso: string) => (isDate(iso) ? Number(iso.slice(8)) : 0);
 
 /**
@@ -91,7 +81,7 @@ export function billDay(due: string, ...starts: string[]) {
 }
 
 /** The date `count` periods after `start`, on `day` when the month has it. A negative count goes back. */
-function cyclesFrom(start: string, cycle: string, count: number, day = 0) {
+export function cyclesFrom(start: string, cycle: string, count: number, day = 0) {
   const item = billCycleOf(cycle);
   return item.days > 0 ? addDays(start, item.days * count) : addMonths(start, item.months * count, day);
 }

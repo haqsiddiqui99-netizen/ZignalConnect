@@ -18,10 +18,10 @@ function dueOn(account: Account) {
 function afterPaying(account: Account, usedDiscounts: number[], today: string): Account {
   const { person } = account;
   const off = offDays(person, today);
-  const move = <T extends { renews_on: string; bill_cycle: string; bill_day: number }>(line: T): T => {
+  const move = <T extends { renews_on: string; bill_cycle: string; bill_day: number; bill_from: string }>(line: T): T => {
     if (!line.bill_cycle) return line;
     const day = lineDay(person, line) ?? 0;
-    return { ...line, renews_on: renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, off, day), bill_day: off > 0 ? 0 : day };
+    return { ...line, renews_on: renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, off, day), bill_day: off > 0 ? 0 : day, bill_from: "" };
   };
   return {
     person: { ...person, plan_billed: 1, renew_date: renewalAfterPayment(person, today), off_days: 0, bill_from: "", bill_day: off > 0 ? 0 : person.bill_day },
@@ -36,7 +36,8 @@ function monthlyAmount(account: Account, today: string) {
   const regular = {
     ...account,
     person: { ...account.person, plan_billed: 1, bill_from: "", plan_parts: "" },
-    charges: account.charges.filter((charge) => charge.frequency !== "once"),
+    charges: account.charges.filter((charge) => charge.frequency !== "once").map((charge) => ({ ...charge, bill_from: "", plan_parts: "" })),
+    extraPlans: account.extraPlans.map((plan) => ({ ...plan, bill_from: "", plan_parts: "" })),
     discounts: account.discounts.filter((discount) => discount.frequency !== "once"),
   };
   const cycle = billCycleOf(account.person.bill_cycle).value;

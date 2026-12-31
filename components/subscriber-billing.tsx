@@ -16,9 +16,10 @@ import {
   updatePaymentDetails,
 } from "@/lib/actions";
 import { BILL_CYCLES, billCycleLabel } from "@/lib/bill-cycle";
-import { billClock, extraPlanAmount, extraPlanSettlement, invoiceFor, linePeriods, mainPlanAmount } from "@/lib/charges";
+import { billClock, extraPlanAmount, invoiceFor, lineAsPlan, linePeriods, mainPlanAmount, periodText } from "@/lib/charges";
 import { formatDate, formatInr, formatStamp, isDate, todayISO } from "@/lib/format";
 import { closedInvoiceView, showsGst, type InvoiceTotals } from "@/lib/tax";
+import { lineOwed } from "@/lib/line-change";
 import { nextDueText } from "@/lib/off-days";
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
 import type { CancelledPayment, CustomerCharge, CustomerDiscount, CustomerExtraPlan, Payment, Subscriber } from "@/lib/queries";
@@ -213,26 +214,41 @@ function PlanPicker({ plans, planId, customName }: { plans: PlanOption[]; planId
   );
 }
 
-function DisconnectPlan({ person, plan, cancelHref }: { person: Subscriber; plan: CustomerExtraPlan; cancelHref: string }) {
-  const quote = extraPlanSettlement(person, plan, todayISO());
-  const taxNote = plan.tax_included === 0 && plan.tax_percent > 0 ? ` Tax of ${plan.tax_percent}% is added on the invoice.` : "";
+/** Takes off an extra plan or a repeating charge. What was used stays on the bill, and the desk chooses for the cycle in use. */
+function TakeOff({ person, line, cancelHref }: { person: Subscriber; line: CustomerExtraPlan | CustomerCharge; cancelHref: string }) {
+  const plan = "plan_name" in line;
+  const name = plan ? line.plan_name : line.label;
+  const verb = plan ? "Disconnect" : "Remove";
+  const { ended, running, notStarted, paidTo } = lineOwed(person, line);
+  const sum = (lines: typeof ended) => formatInr(lines.reduce((total, item) => total + item.planAmount, 0));
 
   return (
-    <KeepForm action={disconnectExtraPlan} className="disconnect-panel stack">
+    <KeepForm action={plan ? disconnectExtraPlan : deleteCustomerCharge} className="disconnect-panel stack">
       <input type="hidden" name="customer_id" value={person.id} />
-      <input type="hidden" name="extra_id" value={plan.id} />
-      <h3>Disconnect {plan.plan_name}</h3>
-      {quote.incomplete ? (
+      <input type="hidden" name={plan ? "extra_id" : "charge_id"} value={line.id} />
+      <h3>
+        {verb} {name}
+      </h3>
+      {ended.length > 0 ? (
+        <>
+          <p className="fine">Already used and not paid. This stays on the open invoice:</p>
+          {ended.map((item) => (
+            <p className="fine" key={item.period.from}>
+              {item.planLine}, {periodText(item.period)}: <strong>{formatInr(item.planAmount)}</strong>
+            </p>
+          ))}
+        </>
+      ) : null}
+      {running ? (
         <>
           <p className="fine">
-            This cycle runs {formatDate(quote.start)} to {formatDate(quote.renews)}. {quote.usedDays} of {quote.cycleDays} days have passed.
-            {taxNote}
+            The cycle in use runs {formatDate(running.from)} to {formatDate(running.to)}. {running.usedDays} of {running.cycleDays} days have passed.
           </p>
           <div className="settle-list">
             <label>
               <input type="radio" name="settlement" value="full" defaultChecked />
               <span>Charge the full amount for this incomplete cycle</span>
-              <strong>{formatInr(quote.full)}</strong>
+              <strong>{sum(running.full)}</strong>
             </label>
             <label>
               <input type="radio" name="settlement" value="none" />
@@ -242,24 +258,16 @@ function DisconnectPlan({ person, plan, cancelHref }: { person: Subscriber; plan
             <label>
               <input type="radio" name="settlement" value="prorate" />
               <span>Charge a prorated amount for this incomplete cycle</span>
-              <strong>{formatInr(quote.prorate)}</strong>
+              <strong>{sum(running.prorate)}</strong>
             </label>
           </div>
         </>
-      ) : (
-        <>
-          <p className="fine">
-            {quote.notStarted
-              ? "This plan has not started. Disconnecting removes it, and nothing is added to the invoice."
-              : quote.finished > 0
-                ? `This cycle ended on ${formatDate(quote.renews)}. ${quote.periods > 1 ? `${quote.periods} cycles, ${formatInr(quote.finished)},` : `The full ${formatInr(quote.finished)}`} stays on the open invoice, and the plan will not renew.`
-                : `This plan is paid up to ${formatDate(quote.start)}. Disconnecting removes it, and nothing is added to the invoice.`}
-          </p>
-          <input type="hidden" name="settlement" value={quote.finished > 0 ? "full" : "none"} />
-        </>
-      )}
+      ) : ended.length === 0 ? (
+        <p className="fine">{notStarted || !paidTo ? "This has not started, so nothing is added to the invoice." : `This is paid up to ${formatDate(paidTo)}, so nothing is added to the invoice.`}</p>
+      ) : null}
+      {line.tax_included === 0 && line.tax_percent > 0 && (running || ended.length > 0) ? <p className="fine">Tax of {line.tax_percent}% is added on the invoice.</p> : null}
       <div className="demo-row">
-        <SubmitButton pendingLabel="Disconnecting…">Disconnect</SubmitButton>
+        <SubmitButton pendingLabel={plan ? "Disconnecting…" : "Removing…"}>{verb}</SubmitButton>
         <Link className="btn" href={cancelHref}>
           Cancel
         </Link>
@@ -639,7 +647,7 @@ export function SubscriberBilling({
         </div>
         {extraPlans.map((plan) =>
           line === `disconnect-${plan.id}` ? (
-            <DisconnectPlan key={`disconnect-${plan.id}`} person={person} plan={plan} cancelHref={base} />
+            <TakeOff key={`disconnect-${plan.id}`} person={person} line={plan} cancelHref={base} />
           ) : null,
         )}
         {extraPlans.map((plan) =>
@@ -655,6 +663,8 @@ export function SubscriberBilling({
                 activated={plan.activated_on || person.installation_date}
                 renewal={plan.renews_on || person.renew_date}
                 bill={billClock(person)}
+                main={lineAsPlan(person, plan)}
+                name={plan.plan_name}
                 amount={
                   <label className="field">
                     <span>Amount (₹)</span>
@@ -699,8 +709,11 @@ export function SubscriberBilling({
 
       <article className="card">
         <h2>Charges</h2>
-        <ChargeTable personId={person.id} base={base} line={line} title="Unbilled" rows={openCharges} activated={person.installation_date} />
-        <ChargeTable personId={person.id} base={base} line={line} title="Billed" rows={billedCharges} activated={person.installation_date} />
+        <ChargeTable personId={person.id} left={person.left_on !== ""} base={base} line={line} title="Unbilled" rows={openCharges} activated={person.installation_date} />
+        <ChargeTable personId={person.id} left={person.left_on !== ""} base={base} line={line} title="Billed" rows={billedCharges} activated={person.installation_date} />
+        {charges.map((charge) =>
+          line === `remove-${charge.id}` && charge.frequency !== "once" && !person.left_on ? <TakeOff key={`remove-${charge.id}`} person={person} line={charge} cancelHref={base} /> : null,
+        )}
         {charges.map((charge) =>
           line === `charge-${charge.id}` ? (
             <KeepForm key={charge.id} action={saveCustomerCharge} className="stack" style={{ marginTop: 16 }}>
@@ -711,16 +724,39 @@ export function SubscriberBilling({
                   <span>Name</span>
                   <input name="label" required maxLength={40} defaultValue={charge.label} />
                 </label>
-                <FrequencyFields value={charge.frequency === "once" ? "once" : charge.bill_cycle || "monthly"} />
+                {charge.frequency === "once" ? <FrequencyFields value="once" /> : null}
               </div>
-              <div className="row-2">
-                <label className="field">
-                  <span>Amount (₹)</span>
-                  <input name="amount" type="number" min={1} step={1} required defaultValue={charge.amount} />
-                </label>
-                <TaxFields included={charge.tax_included} percent={charge.tax_percent} />
-              </div>
-              <DateFields activated={charge.activated_on || person.installation_date} />
+              {charge.frequency === "once" ? (
+                <>
+                  <div className="row-2">
+                    <label className="field">
+                      <span>Amount (₹)</span>
+                      <input name="amount" type="number" min={1} step={1} required defaultValue={charge.amount} />
+                    </label>
+                    <TaxFields included={charge.tax_included} percent={charge.tax_percent} />
+                  </div>
+                  <DateFields activated={charge.activated_on || person.installation_date} />
+                </>
+              ) : (
+                <PlanTerm
+                  frequency={charge.bill_cycle || planCycle}
+                  activated={charge.activated_on || person.installation_date}
+                  renewal={(charge.bill_cycle && charge.renews_on) || person.renew_date}
+                  bill={billClock(person)}
+                  main={person.left_on ? undefined : lineAsPlan(person, charge)}
+                  name={charge.label}
+                  amount={
+                    <label className="field">
+                      <span>Amount (₹)</span>
+                      <input name="amount" type="number" min={1} step={1} required defaultValue={charge.amount} />
+                    </label>
+                  }
+                >
+                  <div className="row-2">
+                    <TaxFields included={charge.tax_included} percent={charge.tax_percent} />
+                  </div>
+                </PlanTerm>
+              )}
               <SubmitButton pendingLabel="Saving…">Save charge</SubmitButton>
             </KeepForm>
           ) : null,
@@ -968,6 +1004,7 @@ export function SubscriberBilling({
 
 function ChargeTable({
   personId,
+  left,
   base,
   line,
   title,
@@ -975,6 +1012,8 @@ function ChargeTable({
   activated,
 }: {
   personId: number;
+  /** They left, so a repeating charge is taken off the final bill without a choice. */
+  left: boolean;
   base: string;
   line: string;
   title: string;
@@ -1012,11 +1051,15 @@ function ChargeTable({
                   <td>
                     <div className="demo-row">
                       <LineLinks href={`${base}&line=charge-${charge.id}`} editing={line === `charge-${charge.id}`} />
-                      <form action={deleteCustomerCharge}>
-                        <input type="hidden" name="customer_id" value={personId} />
-                        <input type="hidden" name="charge_id" value={charge.id} />
-                        <SubmitButton className="btn small">Delete</SubmitButton>
-                      </form>
+                      {charge.frequency !== "once" && !left ? (
+                        line === `remove-${charge.id}` ? null : <Link href={`${base}&line=remove-${charge.id}`}>Remove</Link>
+                      ) : (
+                        <form action={deleteCustomerCharge}>
+                          <input type="hidden" name="customer_id" value={personId} />
+                          <input type="hidden" name="charge_id" value={charge.id} />
+                          <SubmitButton className="btn small">Delete</SubmitButton>
+                        </form>
+                      )}
                     </div>
                   </td>
                 </tr>

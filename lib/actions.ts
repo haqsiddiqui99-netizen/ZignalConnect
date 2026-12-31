@@ -70,10 +70,11 @@ import { MISS_LIMIT, hasBox, keepLineError, retryLines, setLine } from "@/lib/li
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
 import { asLeft, bringBack, giveUpFinalBill, leavingWindow, markLeft, undoLeft } from "@/lib/leaving";
 import { noteAddedOff, noteLineStatus, renewalAfterPayment } from "@/lib/off-days";
+import { changeLine, lineOwed, removeLine, type Settlement } from "@/lib/line-change";
 import { planChange } from "@/lib/plan-change";
 import { postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
-import { billClock, blankChargeAmount, extraPlanSettlement, mainPlanAmount, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
+import { billClock, blankChargeAmount, mainPlanAmount, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { backUpNow } from "@/lib/backup";
 import { applyPayment, cancelPayment, closeBill, correctedAdvance, keepPeriod, openBill, withReceived } from "@/lib/balance";
 import { doublePayment } from "@/lib/double-payment";
@@ -1292,21 +1293,12 @@ export async function saveExtraPlan(formData: FormData) {
       billingGo(current.id, { line: back, error: "Choose an internet plan from the catalogue." });
     }
   }
+  const name = label || (one<{ name: string }>("SELECT name FROM plans WHERE id = ?", planId)?.name ?? "Internet plan");
   trackBilling(current.id, session.name, () => {
-    if (extraId) {
-      run(
-        "UPDATE customer_extra_plans SET plan_id = ?, label = ?, bill_cycle = ?, amount = ?, tax_included = ?, tax_percent = ?, activated_on = ?, renews_on = ? WHERE id = ? AND customer_id = ?",
-        planId,
-        label,
-        cycle,
-        amount,
-        tax.taxIncluded ? 1 : 0,
-        tax.taxPercent,
-        dates.activated,
-        dates.renews,
-        extraId,
-        current.id,
-      );
+    if (saved) {
+      const next = { planId, name, amount, cycle, taxIncluded: tax.taxIncluded, taxPercent: tax.taxPercent, activated: dates.activated };
+      changeLine(current, "customer_extra_plans", saved, next, readText(formData, "plan_from") === "fix");
+      run("UPDATE customer_extra_plans SET plan_id = ?, label = ? WHERE id = ? AND customer_id = ?", planId, label, extraId, current.id);
     } else {
       run(
         "INSERT INTO customer_extra_plans (customer_id, plan_id, bill_cycle, amount, tax_included, tax_percent, label, activated_on, renews_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1331,56 +1323,30 @@ export async function disconnectExtraPlan(formData: FormData) {
   const current = billingCustomer(session.providerId, formData);
   plansStay(current);
   const extraId = Number(formData.get("extra_id"));
-  const back = `disconnect-${extraId}`;
-  const plan = one<{
-    label: string;
-    plan_name: string;
-    price: number;
-    bill_cycle: string;
-    amount: number;
-    tax_included: number;
-    tax_percent: number;
-    activated_on: string;
-    renews_on: string;
-  }>(
-    `SELECT e.label, CASE WHEN e.label <> '' THEN e.label ELSE p.name END AS plan_name, p.price, e.bill_cycle, e.amount, e.tax_included, e.tax_percent, e.activated_on, e.renews_on
-     FROM customer_extra_plans e JOIN plans p ON p.id = e.plan_id
-     WHERE e.id = ? AND e.customer_id = ?`,
-    extraId,
-    current.id,
-  );
+  const plan = listCustomerExtraPlans(current.id).find((item) => item.id === extraId);
   if (!plan) billingGo(current.id, { error: "That internet plan was not found on this account." });
-  const activated = isDate(plan.activated_on) ? plan.activated_on : current.installation_date;
-  const quote = extraPlanSettlement(current, plan, todayISO());
-  const settlement = readText(formData, "settlement");
-  if (quote.incomplete && settlement !== "full" && settlement !== "none" && settlement !== "prorate") {
-    billingGo(current.id, { line: back, error: "Choose how to charge the incomplete cycle." });
-  }
-  const charge = quote.incomplete
-    ? settlement === "full"
-      ? quote.full
-      : settlement === "prorate"
-        ? quote.prorate
-        : 0
-    : quote.finished;
-  const name = (plan.plan_name || "Internet plan").slice(0, 28);
-  const label = (quote.incomplete && settlement === "prorate" ? `${name} prorated` : `${name} full cycle`).slice(0, 40);
+  const { settlement, kept } = takeOff(current, "customer_extra_plans", plan, readText(formData, "settlement"), `disconnect-${extraId}`, session.name);
+  billingGo(current.id, { notice: `Plan disconnected. ${settledText(settlement, kept)}` });
+}
+
+/** Removes an extra plan or a recurring charge, and keeps what is owed for it on the open bill. */
+function takeOff(
+  current: ReturnType<typeof billingCustomer>,
+  table: Parameters<typeof removeLine>[1],
+  line: Parameters<typeof removeLine>[2],
+  choice: string,
+  back: string,
+  by: string,
+) {
+  const chosen = choice === "full" || choice === "none" || choice === "prorate";
+  if (lineOwed(current, line).running && !chosen) billingGo(current.id, { line: back, error: "Choose how to charge the incomplete cycle." });
+  const settlement: Settlement = chosen ? choice : "none";
+  let kept = 0;
   const db = getDb();
   db.exec("BEGIN");
   try {
-    trackBilling(current.id, session.name, () => {
-      if (charge > 0) {
-        run(
-          "INSERT INTO customer_charges (customer_id, kind, label, frequency, bill_cycle, amount, tax_included, tax_percent, activated_on) VALUES (?, 'service', ?, 'once', '', ?, ?, ?, ?)",
-          current.id,
-          label,
-          charge,
-          plan.tax_included,
-          plan.tax_percent,
-          quote.incomplete && settlement === "prorate" ? todayISO() : activated,
-        );
-      }
-      run("DELETE FROM customer_extra_plans WHERE id = ? AND customer_id = ?", extraId, current.id);
+    trackBilling(current.id, by, () => {
+      kept = removeLine(current, table, line, settlement);
     });
     db.exec("COMMIT");
   } catch (error) {
@@ -1388,16 +1354,13 @@ export async function disconnectExtraPlan(formData: FormData) {
     throw error;
   }
   refresh();
-  const notice = !quote.incomplete
-    ? charge > 0
-      ? "Plan disconnected. The finished cycle stays on the open invoice."
-      : "Plan disconnected."
-    : settlement === "full"
-      ? "Plan disconnected. The full cycle stays on the open invoice."
-      : settlement === "prorate"
-        ? "Plan disconnected. A prorated charge is on the open invoice."
-        : "Plan disconnected. This cycle was not charged.";
-  billingGo(current.id, { notice });
+  return { settlement, kept };
+}
+
+function settledText(settlement: Settlement, kept: number) {
+  if (kept === 0) return "Nothing was added to the open invoice.";
+  const running = settlement === "full" ? " The running cycle is charged in full." : settlement === "prorate" ? " The running cycle is charged for the days used." : "";
+  return `${formatInr(kept)} stays on the open invoice.${running}`;
 }
 
 export async function saveCustomerCharge(formData: FormData) {
@@ -1420,6 +1383,10 @@ export async function saveCustomerCharge(formData: FormData) {
     billingGo(current.id, { error: "That charge was not found on this account." });
   }
   if (!timing) billingGo(current.id, { line: back, error: "Choose one-time, or a bill cycle, for this charge." });
+  const regular = saved && saved.frequency !== "once" ? saved : undefined;
+  if (regular && timing.frequency === "once") {
+    billingGo(current.id, { line: back, error: "A repeating charge cannot become one-time. Remove it, then add a one-time charge." });
+  }
   if (!Number.isInteger(amount) || amount <= 0) billingGo(current.id, { line: back, error: "Enter the charge in whole rupees." });
   if (!tax.ok) billingGo(current.id, { line: back, error: "Tax is a percent such as 18, or included." });
   if (!dates.ok) billingGo(current.id, { line: back, error: dates.error });
@@ -1428,11 +1395,15 @@ export async function saveCustomerCharge(formData: FormData) {
     : null;
   if (catalogueId && !catalogue) billingGo(current.id, { line: back, error: "That charge is no longer on the catalogue." });
   const label = readText(formData, "label") || catalogue?.name || "";
-  const kind = catalogue?.kind || "other";
+  const kind = catalogue?.kind || saved?.kind || "other";
   if (label.length < 2 || label.length > 40) billingGo(current.id, { line: back, error: "Name the charge in a few words." });
   if (!["router", "installation", "service", "other"].includes(kind)) billingGo(current.id, { line: back, error: "Choose a charge from the catalogue, or type a name." });
   trackBilling(current.id, session.name, () => {
-    if (chargeId) {
+    if (regular) {
+      const next = { planId: 0, name: label, amount, cycle: timing.billCycle, taxIncluded: tax.taxIncluded, taxPercent: tax.taxPercent, activated: dates.activated };
+      changeLine(current, "customer_charges", regular, next, readText(formData, "plan_from") === "fix");
+      run("UPDATE customer_charges SET kind = ?, label = ? WHERE id = ? AND customer_id = ?", kind, label, chargeId, current.id);
+    } else if (chargeId) {
       run(
         "UPDATE customer_charges SET kind = ?, label = ?, frequency = ?, bill_cycle = ?, amount = ?, tax_included = ?, tax_percent = ?, activated_on = ?, renews_on = ? WHERE id = ? AND customer_id = ?",
         kind,
@@ -1470,8 +1441,16 @@ export async function saveCustomerCharge(formData: FormData) {
 export async function deleteCustomerCharge(formData: FormData) {
   const session = await requireRole("admin");
   const current = billingCustomer(session.providerId, formData);
+  const chargeId = Number(formData.get("charge_id"));
+  const charge = listCustomerCharges(current.id).find((item) => item.id === chargeId);
+  if (!charge) billingGo(current.id, { error: "That charge was not found on this account." });
+  // A final bill already counts only the days that were used.
+  if (charge.frequency !== "once" && !current.left_on) {
+    const { settlement, kept } = takeOff(current, "customer_charges", charge, readText(formData, "settlement"), `remove-${chargeId}`, session.name);
+    billingGo(current.id, { notice: `Charge removed. ${settledText(settlement, kept)}` });
+  }
   trackBilling(current.id, session.name, () => {
-    run("DELETE FROM customer_charges WHERE id = ? AND customer_id = ?", Number(formData.get("charge_id")), current.id);
+    run("DELETE FROM customer_charges WHERE id = ? AND customer_id = ?", chargeId, current.id);
   });
   refresh();
   billingGo(current.id, { notice: "Charge removed." });

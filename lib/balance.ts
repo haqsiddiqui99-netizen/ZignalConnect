@@ -63,7 +63,7 @@ type Undo = {
   promiseOn: string;
   promiseWasDown: number;
   planBilled: boolean;
-  lines: { table: "customer_extra_plans" | "customer_charges"; id: number; from: string; to: string; day?: number }[];
+  lines: { table: "customer_extra_plans" | "customer_charges"; id: number; from: string; to: string; day?: number; start?: string }[];
   charges: number[];
   discounts: number[];
   /** Days the line was off on this bill. Missing on payments from before that was counted. */
@@ -125,13 +125,13 @@ export function closeBill(
   }
   // The database keeps the bill day by itself. Only days off give a new one, which a short month could hide.
   const newDay = (renews: string) => billDay(addDays(renews, off));
-  const move = (table: Undo["lines"][number]["table"], line: { id: number; renews_on: string; bill_cycle: string; bill_day: number }) => {
+  const move = (table: Undo["lines"][number]["table"], line: { id: number; renews_on: string; bill_cycle: string; bill_day: number; bill_from: string }) => {
     const renews = line.renews_on || person.renew_date;
     const day = lineDay(person, line);
     const to = renewalAfterBill(renews, line.bill_cycle, person.renew_date, off, day);
     run(`UPDATE ${table} SET renews_on = ? WHERE id = ?`, to, line.id);
     if (to !== renews) run(`UPDATE ${table} SET bill_day = ? WHERE id = ?`, off > 0 ? newDay(renews) : Math.max(day ?? 0, billDay(renews)), line.id);
-    undo.lines.push({ table, id: line.id, from: line.renews_on, to, day: line.bill_day });
+    undo.lines.push({ table, id: line.id, from: line.renews_on, to, day: line.bill_day, start: line.bill_from });
   };
   for (const plan of extraPlans) move("customer_extra_plans", plan);
   for (const charge of charges) if (charge.frequency !== "once" && charge.bill_cycle) move("customer_charges", charge);
@@ -270,6 +270,7 @@ function cancelOne(person: { id: number; renew_date: string }, providerId: numbe
         // A line edited since the payment keeps its new date.
         for (const line of undo.lines) {
           const moved = run(`UPDATE ${line.table} SET renews_on = ? WHERE id = ? AND customer_id = ? AND renews_on = ?`, line.from, line.id, person.id, line.to);
+          if (moved.changes && line.start) run(`UPDATE ${line.table} SET bill_from = ? WHERE id = ?`, line.start, line.id);
           if (moved.changes && line.day) run(`UPDATE ${line.table} SET bill_day = ? WHERE id = ?`, line.day, line.id);
         }
         for (const id of undo.charges) run("UPDATE customer_charges SET billed = 0 WHERE id = ? AND customer_id = ?", id, person.id);

@@ -1,12 +1,12 @@
 "use client";
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { BILL_CYCLES, billCycleAdvance, nextDue, renewalAfterEdit, renewalAfterInstallation, type BillClock } from "@/lib/bill-cycle";
-import { mainPlanLines, periodText, type BillPerson } from "@/lib/charges";
+import { BILL_CYCLES, billCycleAdvance, nextDue, periodsOnBill, renewalAfterEdit, renewalAfterInstallation, type BillClock } from "@/lib/bill-cycle";
+import { linePlanLines, periodText, type BillPerson } from "@/lib/charges";
 import { formatDate, formatInr, todayISO } from "@/lib/format";
 import { planChange } from "@/lib/plan-change";
 
-/** What the form holds, for the preview of a main plan. */
+/** What the form holds, for the preview. A charge has a name in place of a plan. */
 function readEntry(form: HTMLFormElement) {
   const data = new FormData(form);
   const text = (name: string) => String(data.get(name) ?? "").trim();
@@ -14,7 +14,7 @@ function readEntry(form: HTMLFormElement) {
   const custom = text("plan_id") === "__custom__";
   return {
     planId: custom ? 0 : Number(text("plan_id")),
-    name: custom ? text("plan_custom_name") || "Custom" : picked.split(" · ")[0],
+    name: custom ? text("plan_custom_name") || "Custom" : text("label") || picked.split(" · ")[0],
     amount: Number(text("amount")),
     taxIncluded: text("tax") === "included",
     taxPercent: Number(text("tax_percent")) || 0,
@@ -29,6 +29,7 @@ export function PlanTerm({
   billDay,
   bill,
   main,
+  name = "Main plan",
   amount,
   children,
 }: {
@@ -38,10 +39,12 @@ export function PlanTerm({
   renewal?: string;
   /** The real bill day behind that date. */
   billDay?: number;
-  /** The account's bill, for an extra plan. */
+  /** The account's bill, for an extra plan or a charge. */
   bill?: BillClock;
-  /** The subscriber, when this is their main plan. */
+  /** The plan that is changed: the subscriber for their main plan, or `lineAsPlan` for an extra plan or a charge. */
   main?: BillPerson & { plan_label: string };
+  /** What to call it in the preview. */
+  name?: string;
   amount: ReactNode;
   children?: ReactNode;
 }) {
@@ -64,14 +67,14 @@ export function PlanTerm({
   }, [isMain]);
   const ready = main && entry && installed && Number.isInteger(entry.amount) && entry.amount > 0;
   const plan = ready ? { ...entry, planId: entry.planId || (main.plan_label ? (main.plan_id ?? 0) : 0), cycle, activated: installed } : null;
-  const change = main && plan ? planChange(main, plan, todayISO(), plan.fix) : null;
+  const change = main && plan ? planChange(main, plan, todayISO(), plan.fix, bill) : null;
   const renews = change ? change.renews : installed ? renewalAfterEdit({ activated, cycle: frequency, renews: renewal, day: billDay }, installed, cycle, bill) : "";
   const advance = billCycleAdvance(cycle);
   const kept = renewal !== "" && installed === activated && cycle === frequency;
   const moved = change?.repriced && !plan?.fix && cycle !== frequency && installed === activated;
   const hint = moved
     ? change.renews <= todayISO()
-      ? "Bills that have ended stay due on the old plan. The new frequency starts after them."
+      ? "Bills that have ended stay due on the old price. The new frequency starts after them."
       : "The first renewal of the new frequency after today."
     : kept
     ? "Stays the same unless you change the activation date or frequency."
@@ -109,28 +112,32 @@ export function PlanTerm({
           <small className="fine">{hint}</small>
         </label>
       </div>
-      {main && plan && change?.repriced ? <OpenBillPreview main={main} plan={plan} change={change} /> : null}
+      {main && plan && change?.repriced ? <OpenBillPreview name={name} main={main} account={bill} plan={plan} change={change} /> : null}
     </>
   );
 }
 
-/** The main plan on the open bill, as it will be once the form is saved. */
-function OpenBillPreview({ main, plan, change }: { main: BillPerson; plan: { cycle: string; fix: boolean; amount: number }; change: ReturnType<typeof planChange> }) {
-  const lines = mainPlanLines(change.after).filter((line) => line.planAmount > 0);
+/** The plan or charge on the open bill, as it will be once the form is saved. */
+function OpenBillPreview({ name, main, account, plan, change }: { name: string; main: BillPerson; account?: BillClock; plan: { cycle: string; fix: boolean; amount: number }; change: ReturnType<typeof planChange> }) {
+  // An extra plan or a charge can have several periods on one bill, or be left for a later one.
+  const onBill = (person: BillPerson) => (account ? periodsOnBill(person.renew_date ?? "", person.plan_cycle || person.bill_cycle, account, person.bill_day) : 1);
+  const linesOf = (person: BillPerson) => linePlanLines(person, Math.max(1, onBill(person)));
+  const lines = linesOf(change.after).filter((line) => line.planAmount > 0);
+  const what = account ? "price" : "plan";
   const from = lines[0]?.period.from ?? "";
   const next = BILL_CYCLES.find((item) => item.value === plan.cycle)?.label.toLowerCase();
   return (
     <div className="settle-list">
       <label>
         <input type="radio" name="plan_from" value="today" defaultChecked />
-        <span>The plan changes {change.starts === todayISO() ? "today" : `on ${formatDate(change.starts)}`}. Days before that stay on the old plan</span>
+        <span>The {what} changes {change.starts === todayISO() ? "today" : `on ${formatDate(change.starts)}`}. Days before that stay on the old {what}</span>
       </label>
       <label>
         <input type="radio" name="plan_from" value="fix" />
         <span>Fix a wrong entry. The old price was never right</span>
       </label>
       <p className="fine">
-        Main plan on the open bill, now {formatInr(mainPlanLines(main).reduce((sum, line) => sum + line.planAmount, 0))}:
+        {name} on {onBill(change.after) > 0 ? "the open bill" : "its next bill"}, now {formatInr(linesOf(main).reduce((sum, line) => sum + line.planAmount, 0))}:
       </p>
       {lines.map((line) => (
         <p className="fine" key={line.period.from}>
