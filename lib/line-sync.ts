@@ -41,7 +41,8 @@ export function keepLineError(person: Pick<Subscriber, "id" | "line_name">, up: 
 /** Turns a line on or off to match the status just saved. If the box does not accept it, retryLines tries again. */
 export async function setLine(providerId: number, person: Pick<Subscriber, "id" | "line_name">, up: boolean): Promise<LinePush | undefined> {
   const line = await pushCustomerLine(providerId, person.line_name, up);
-  keepLineError(person, up, line?.state === "error" ? line.detail : "");
+  // A line that is blocked but still online has not followed either.
+  keepLineError(person, up, line && line.state !== "ok" ? line.detail : "");
   return line;
 }
 
@@ -92,7 +93,7 @@ export async function retryLines(only: { providerId?: number; customerId?: numbe
     // The status changed while the box was answering, and the older change may have arrived last.
     const now = getSubscriber(row.id, row.provider_id);
     if (now && (now.status === "active") !== up) await setLine(row.provider_id, now, now.status === "active");
-    if (line?.state === "error") {
+    if (line && line.state !== "ok") {
       misses.set(row.provider_id, missed + 1);
       result.failed += 1;
       result.detail = line.detail;

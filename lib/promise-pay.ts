@@ -81,8 +81,10 @@ export async function cutUnpaidLines(at = Date.now()) {
     }
     misses.delete(row.provider_id);
     const saved = run(
-      `UPDATE customers SET status = 'disconnected', cut_for = renew_date, promise_on = '', promise_was_down = 0, cut_error = '', cut_error_for = '', line_error = ''
+      `UPDATE customers SET status = 'disconnected', cut_for = renew_date, promise_on = '', promise_was_down = 0, cut_error = '', cut_error_for = '', line_error = ?
        WHERE id = ? AND status = 'active' AND renew_date = ? AND promise_on = ?`,
+      // Blocked, but still online: Overview shows it, and it is tried again every hour.
+      line && line.state !== "ok" ? line.detail : "",
       person.id,
       person.renew_date,
       person.promise_on,

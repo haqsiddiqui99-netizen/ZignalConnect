@@ -238,6 +238,12 @@ export type ProviderRecord = {
   line_coa: string;
   line_tls: number;
   line_cert: string;
+  /** For RADIUS: the router that ends sessions which are already online. Always encrypted. */
+  line_drop_host: string;
+  line_drop_port: number;
+  line_drop_user: string;
+  line_drop_secret: string;
+  line_drop_cert: string;
   quit_on: string;
   quit_reason: string;
   closed_at: string;
@@ -355,6 +361,7 @@ export function getProvider(providerId: number) {
     bank_pan: open(provider.bank_pan),
     line_secret: open(provider.line_secret),
     line_coa: open(provider.line_coa),
+    line_drop_secret: open(provider.line_drop_secret),
   };
 }
 

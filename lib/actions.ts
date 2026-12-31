@@ -465,7 +465,7 @@ export async function checkUserId(code: string, name: string, customerId?: numbe
 
 async function syncNetworkLine(providerId: number, person: { id: number; line_name: string }, up: boolean, options?: { quietIfIdle?: boolean }) {
   const line = await setLine(providerId, person, up);
-  if (line) return line.state === "error" ? { ...line, detail: `${line.detail} The app tries again every hour.` } : line;
+  if (line) return line.state !== "ok" ? { ...line, detail: `${line.detail} The app tries again every hour.` } : line;
   if (!lineBox(getProvider(providerId))) {
     return options?.quietIfIdle
       ? { state: "idle" as const, detail: "" }
@@ -4256,6 +4256,42 @@ export async function saveLineLink(formData: FormData) {
   const coaInput = String(formData.get("line_coa") ?? "");
   const coa = kind === "radius" ? coaInput || current.line_coa : current.line_coa;
   if (coa.length > 200) go("/provider/settings", { error: "That disconnect secret is too long." });
+  // Beside RADIUS: the router that ends sessions which are already online. Leaving its address empty takes it out.
+  const dropHost = kind === "radius" ? readText(formData, "drop_host") : "";
+  const drop: LineBox | null = dropHost
+    ? {
+        kind: "mikrotik",
+        host: dropHost,
+        port: Number(readText(formData, "drop_port") || 8729),
+        user: readText(formData, "drop_user"),
+        secret: String(formData.get("drop_secret") ?? "") || current.line_drop_secret,
+        database: "",
+        coaSecret: "",
+        encrypted: true,
+        cert: "",
+      }
+    : null;
+  if (drop) {
+    if (!/^[A-Za-z0-9.-]{1,253}$/.test(drop.host) || drop.host.includes("..") || drop.host.startsWith(".") || drop.host.endsWith(".")) {
+      go("/provider/settings", { error: "Enter the address of the router." });
+    }
+    if (!Number.isInteger(drop.port) || drop.port < 1 || drop.port > 65535) go("/provider/settings", { error: "Enter a router port between 1 and 65535." });
+    if (drop.port === 8728) go("/provider/settings", { error: "Port 8728 is not encrypted. Use the router's api-ssl port, which is 8729 unless you changed it." });
+    if (drop.user.length < 1 || drop.user.length > 64) go("/provider/settings", { error: "Enter the login name for the router." });
+    if (!drop.secret) go("/provider/settings", { error: "Enter the password for the router." });
+    if (drop.secret.length > 200) go("/provider/settings", { error: "That router password is too long." });
+    const shown = await readCert(drop);
+    if ("error" in shown) go("/provider/settings", { error: `Nothing was saved. ${shown.error}` });
+    drop.cert = shown.cert;
+    const sameRouter = current.line_drop_host === drop.host && current.line_drop_port === drop.port;
+    if (sameRouter && current.line_drop_cert && current.line_drop_cert !== drop.cert && formData.get("trust_new") !== "yes") {
+      go("/provider/settings", {
+        error: "Nothing was saved. The router now shows a different certificate. If you replaced it, tick \"Trust its new certificate\" and save again. If you did not, someone may be posing as your router.",
+      });
+    }
+    const problem = await testLogin(drop, true);
+    if (problem) go("/provider/settings", { error: `Nothing was saved. ${problem}` });
+  }
   let cert = "";
   if (encrypted) {
     const box: LineBox = { kind, host, port, user, secret, database, coaSecret: coa, encrypted, cert };
@@ -4272,7 +4308,8 @@ export async function saveLineLink(formData: FormData) {
   }
   run(
     `UPDATE providers
-     SET line_kind = ?, line_host = ?, line_port = ?, line_user = ?, line_secret = ?, line_db = ?, line_coa = ?, line_tls = ?, line_cert = ?
+     SET line_kind = ?, line_host = ?, line_port = ?, line_user = ?, line_secret = ?, line_db = ?, line_coa = ?, line_tls = ?, line_cert = ?,
+         line_drop_host = ?, line_drop_port = ?, line_drop_user = ?, line_drop_secret = ?, line_drop_cert = ?
      WHERE id = ?`,
     kind,
     host,
@@ -4283,6 +4320,11 @@ export async function saveLineLink(formData: FormData) {
     seal(coa),
     encrypted ? 1 : 0,
     cert,
+    drop?.host ?? "",
+    drop?.port ?? 0,
+    drop?.user ?? "",
+    drop ? seal(drop.secret) : "",
+    drop?.cert ?? "",
     session.providerId,
   );
   refresh();
@@ -4291,7 +4333,9 @@ export async function saveLineLink(formData: FormData) {
     notice:
       kind === "mikrotik"
         ? "MikroTik connected and encrypted. Active, Paused, and Disconnect on a subscriber use this router when a PPPoE username is filled in."
-        : "RADIUS connected and encrypted. Active allows the next login. Paused and Disconnect block it.",
+        : `RADIUS connected and encrypted. Active allows the next login. Paused and Disconnect block it${
+            drop ? ", and the router drops whoever is online." : coa ? "." : ". Somebody who is already online stays online until you add the router login."
+          }`,
   });
 }
 

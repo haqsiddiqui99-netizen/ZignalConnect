@@ -16,6 +16,7 @@ export function NetworkBoxFields({
   hasSecret,
   database,
   hasCoa,
+  router,
   open,
   fingerprint,
   trusted,
@@ -28,6 +29,8 @@ export function NetworkBoxFields({
   hasSecret: boolean;
   database: string;
   hasCoa: boolean;
+  /** Beside RADIUS: the router that ends sessions. `mark` is its certificate fingerprint. */
+  router: { host: string; port: number; user: string; hasSecret: boolean; mark: string };
   /** Saved before encryption was available, and still not encrypted. */
   open: boolean;
   fingerprint: string;
@@ -111,6 +114,39 @@ export function NetworkBoxFields({
               </label>
             </div>
           ) : null}
+          {chosen === "radius" ? (
+            <>
+              <p className="fine">
+                <strong>Router that subscribers connect to (recommended).</strong> RADIUS only blocks the next login. With this MikroTik login the app also
+                drops somebody who is online now. Leave the address empty to go without.
+              </p>
+              <div className="network-pair">
+                <label className="field">
+                  <span>Router address</span>
+                  <input name="drop_host" defaultValue={router.host} autoComplete="off" placeholder="router.example.com" />
+                </label>
+                <label className="field">
+                  <span>Router port</span>
+                  <input name="drop_port" inputMode="numeric" defaultValue={router.port || ""} placeholder="8729" />
+                </label>
+              </div>
+              <div className="network-pair">
+                <label className="field">
+                  <span>Router login name</span>
+                  <input name="drop_user" defaultValue={router.user} autoComplete="off" />
+                </label>
+                <label className="field">
+                  <span>Router password</span>
+                  <input name="drop_secret" type="password" autoComplete="new-password" placeholder={router.hasSecret ? "Saved. Leave blank to keep it." : ""} />
+                </label>
+              </div>
+              {router.mark ? (
+                <p className="fine" style={{ overflowWrap: "anywhere" }}>
+                  Router certificate fingerprint: <code>{router.mark}</code>
+                </p>
+              ) : null}
+            </>
+          ) : null}
           {open && chosen === kind ? (
             <label className="field">
               <span>Security</span>
@@ -133,7 +169,7 @@ export function NetworkBoxFields({
           ) : null}
           <p className="fine">
             {chosen === "radius"
-              ? "Leave a password blank to keep the saved one. The disconnect secret is optional."
+              ? "Leave a password blank to keep the saved one. The disconnect secret is another way to drop a session. It is not needed with the router login."
               : "Leave a password blank to keep the saved one."}
           </p>
         </>

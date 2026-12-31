@@ -122,13 +122,22 @@ export default async function DeskSettings({
           <p>On a MikroTik router, open a terminal and run these. Choose your own password.</p>
           <pre style={{ whiteSpace: "pre-wrap" }}>{MIKROTIK_STEPS}</pre>
           <p>
-            In the firewall, allow port 8729. When the connection works here, turn off the old one with <code>/ip service disable api</code>, unless
+            In the firewall, allow port 8729, only from this website&apos;s addresses if you have them. Ask support for them. When the connection works here, turn off the old one with <code>/ip service disable api</code>, unless
             something else uses it.
           </p>
           <p>
-            For RADIUS, turn on TLS in MySQL or MariaDB. MySQL 5.7 and later usually has it on already. Then make this website&apos;s login require it:
+            For RADIUS, turn on TLS in MySQL or MariaDB. MySQL 5.7 and later usually has it on already. Then make a login for
+            this website that needs TLS and can only do its job. Change <code>radius</code> if your database has another name:
           </p>
           <pre style={{ whiteSpace: "pre-wrap" }}>{RADIUS_STEPS}</pre>
+          <p>
+            RADIUS blocks the next login, but it does not end a session that is online. For that, also run the MikroTik steps on the router your
+            subscribers connect to, and enter that login below.
+          </p>
+          <p>
+            The disconnect secret is for routers without that login. It works only when the router has a public address, accepts requests on port 3799
+            (<code>/radius incoming set accept=yes port=3799</code>), and has this website&apos;s address in its <code>/radius</code> list with the same secret.
+          </p>
         </details>
         {session.isOwner ? (
           <NetworkBoxFields
@@ -140,6 +149,13 @@ export default async function DeskSettings({
             hasSecret={Boolean(provider?.line_secret)}
             database={provider?.line_db ?? ""}
             hasCoa={Boolean(provider?.line_coa)}
+            router={{
+              host: provider?.line_drop_host ?? "",
+              port: provider?.line_drop_port ?? 0,
+              user: provider?.line_drop_user ?? "",
+              hasSecret: Boolean(provider?.line_drop_secret),
+              mark: provider?.line_drop_host ? certFingerprint(provider.line_drop_cert) : "",
+            }}
             open={boxOpen}
             fingerprint={provider?.line_kind ? certFingerprint(provider.line_cert) : ""}
             trusted={provider?.line_cert === VERIFIED}
@@ -325,7 +341,10 @@ const MIKROTIK_STEPS = `/certificate add name=zignal-ca common-name=zignal-ca ke
 /user group add name=zignal policy=api,read,write
 /user add name=zignal group=zignal password=YOUR-PASSWORD`;
 
-const RADIUS_STEPS = "ALTER USER 'zignal'@'%' REQUIRE SSL;";
+const RADIUS_STEPS = `CREATE USER 'zignal'@'%' IDENTIFIED BY 'YOUR-PASSWORD' REQUIRE SSL;
+GRANT SELECT, INSERT, DELETE ON radius.radcheck TO 'zignal'@'%';
+GRANT SELECT ON radius.radacct TO 'zignal'@'%';
+GRANT SELECT ON radius.radusergroup TO 'zignal'@'%';`;
 
 function networkSummary(provider: ProviderRecord | undefined) {
   if (provider?.line_kind === "mikrotik") return `MikroTik · ${provider.line_host || "address not set"}. The owner can change this.`;

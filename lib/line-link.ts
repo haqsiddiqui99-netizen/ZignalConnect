@@ -17,6 +17,8 @@ export type LineBox = {
   encrypted: boolean;
   /** VERIFIED, or the exact certificate (base64) the box showed when the owner saved it. */
   cert: string;
+  /** For RADIUS: the router the subscribers connect to, which can end a session that is already online. */
+  router?: LineBox | null;
 };
 
 /** The certificate is a public one that matches the address, so it may be renewed without asking the owner. */
@@ -24,7 +26,7 @@ export const VERIFIED = "verified";
 
 export function lineBox(provider: ProviderRecord | undefined): LineBox | null {
   if (!provider || (provider.line_kind !== "mikrotik" && provider.line_kind !== "radius")) return null;
-  return {
+  const box: LineBox = {
     kind: provider.line_kind,
     host: provider.line_host,
     port: provider.line_port,
@@ -35,6 +37,20 @@ export function lineBox(provider: ProviderRecord | undefined): LineBox | null {
     encrypted: Boolean(provider.line_tls),
     cert: provider.line_cert,
   };
+  if (box.kind === "radius" && provider.line_drop_host) {
+    box.router = {
+      kind: "mikrotik",
+      host: provider.line_drop_host,
+      port: provider.line_drop_port,
+      user: provider.line_drop_user,
+      secret: provider.line_drop_secret,
+      database: "",
+      coaSecret: "",
+      encrypted: true,
+      cert: provider.line_drop_cert,
+    };
+  }
+  return box;
 }
 
 /** The certificate's SHA-256 fingerprint, as RouterOS prints it. */
@@ -49,6 +65,8 @@ export const LINE_NAME_RULE = "Use the PPPoE username from the router: letters, 
 export type LinePush = { state: "ok" | "warn" | "error"; detail: string };
 
 const WAIT_MS = 8000;
+/** The longest one job on a router may take, however slowly it answers. */
+const JOB_MS = 30_000;
 
 export async function pushLine(box: LineBox, lineName: string, up: boolean): Promise<LinePush> {
   if (!LINE_NAME.test(lineName)) {
@@ -107,22 +125,46 @@ export async function readCert(box: LineBox): Promise<{ cert: string } | { error
   }
 }
 
-/** Logs in and changes nothing. Returns what went wrong, or "". */
-export async function testLogin(box: LineBox) {
+const NO_RIGHTS = /not enough permission|permission denied/i;
+/** No item on a router has this id, so using it tests the login's rights and changes nothing. */
+const NO_ITEM = "*FFFFFFF";
+
+/**
+ * Logs in and tries everything the app will need, in a way that changes nothing. Returns what went wrong, or "".
+ * `dropOnly` is for the router beside a RADIUS database, which only ends sessions.
+ */
+export async function testLogin(box: LineBox, dropOnly = false) {
   try {
     if (box.kind === "mikrotik") {
       const socket = await openRouter(box);
       try {
-        await login(socket, { buf: Buffer.alloc(0) }, box.user, box.secret);
+        const holder = { buf: Buffer.alloc(0) };
+        await login(socket, holder, box.user, box.secret);
+        const tries = [
+          ["/ppp/active/print", "=.proplist=.id", `?.id=${NO_ITEM}`],
+          ["/ppp/active/remove", `=.id=${NO_ITEM}`],
+        ];
+        if (!dropOnly) tries.push(["/ppp/secret/print", "=.proplist=.id", `?.id=${NO_ITEM}`], ["/ppp/secret/set", `=.id=${NO_ITEM}`, "=disabled=no"]);
+        for (const words of tries) {
+          const { trap } = await call(socket, holder, words);
+          // "No such item" is the right answer to a change. Reading has no reason to be refused.
+          if (NO_RIGHTS.test(trap) || (trap && words[0].endsWith("/print"))) {
+            return "The router accepted the login, but does not let it change lines. Give its group the policies api, read, and write.";
+          }
+        }
       } finally {
         socket.destroy();
       }
     } else {
       const conn = await openRadius(box);
       try {
-        await conn.query("SELECT 1 FROM radcheck LIMIT 1");
+        // None of these touches a row, but the database still refuses them to a login without the rights.
+        await conn.query("SELECT username, attribute, op, value FROM radcheck LIMIT 1");
+        await conn.query("INSERT INTO radcheck (username, attribute, op, value) SELECT username, attribute, op, value FROM radcheck WHERE 1 = 0");
+        await conn.query("DELETE FROM radcheck WHERE 1 = 0");
+        await conn.query("SELECT nasipaddress, acctsessionid, acctstoptime FROM radacct LIMIT 1");
       } finally {
-        await conn.end().catch(() => {});
+        await conn.end();
       }
     }
     return "";
@@ -198,6 +240,8 @@ function readSentence(socket: net.Socket, holder: { buf: Buffer }) {
     const finish = (error?: Error, sentence?: { tag: string; words: string[] }) => {
       socket.off("data", onData);
       socket.off("error", onError);
+      socket.off("end", onClosed);
+      socket.off("close", onClosed);
       if (error) reject(error);
       else if (sentence) resolve(sentence);
     };
@@ -214,9 +258,14 @@ function readSentence(socket: net.Socket, holder: { buf: Buffer }) {
       pull();
     };
     const onError = (error: Error) => finish(error);
+    // A router can hang up without an error. Without this the app would wait for its answer forever.
+    const onClosed = () => finish(new Error("The router closed the connection. Check that it allows this website's address."));
     socket.on("data", onData);
     socket.on("error", onError);
+    socket.on("end", onClosed);
+    socket.on("close", onClosed);
     pull();
+    if (socket.destroyed || socket.readableEnded) onClosed();
   });
 }
 
@@ -298,21 +347,25 @@ async function openTls(box: LineBox) {
 
 /** Ready for the login. An encrypted box has already proved it is the saved one. */
 async function openRouter(box: LineBox) {
-  if (!box.encrypted) return openSocket(await boxAddress(box.host), box.port || 8728);
-  const socket = await openTls(box);
-  const problem = checkCert(socket, box);
+  const socket = box.encrypted ? await openTls(box) : await openSocket(await boxAddress(box.host), box.port || 8728);
+  const problem = box.encrypted ? checkCert(socket as tls.TLSSocket, box) : null;
   if (problem) {
     socket.destroy();
     throw problem;
   }
+  const timer = setTimeout(() => socket.destroy(new Error("The router did not answer.")), JOB_MS);
+  socket.once("close", () => clearTimeout(timer));
   return socket;
 }
+
+/** A router has an address for every subscriber who is online, so a list can be long. */
+const MOST_ROWS = 20_000;
 
 async function call(socket: net.Socket, holder: { buf: Buffer }, words: string[]) {
   socket.write(encodeSentence(words));
   const rows: Record<string, string>[] = [];
   let trap = "";
-  for (let i = 0; i < 40; i += 1) {
+  for (let i = 0; i < MOST_ROWS; i += 1) {
     const sentence = await readSentence(socket, holder);
     if (sentence.tag === "!re") {
       rows.push(wordsToRow(sentence.words));
@@ -355,6 +408,21 @@ function routerMessage(error: unknown) {
   return "The router did not answer.";
 }
 
+/** Ends the sessions of one username that are online now. `left` is why one could not be ended, or "". */
+async function dropSessions(socket: net.Socket, holder: { buf: Buffer }, lineName: string) {
+  const active = await call(socket, holder, ["/ppp/active/print", "=.proplist=.id", `?name=${lineName}`]);
+  if (active.trap) return { dropped: 0, left: active.trap };
+  let dropped = 0;
+  for (const row of active.rows) {
+    if (!row[".id"]) continue;
+    const removed = await call(socket, holder, ["/ppp/active/remove", `=.id=${row[".id"]}`]);
+    // A session that ended by itself in between is gone as well.
+    if (removed.trap && !/no such item/i.test(removed.trap)) return { dropped, left: removed.trap };
+    dropped += 1;
+  }
+  return { dropped, left: "" };
+}
+
 async function mikrotikPush(box: LineBox, lineName: string, up: boolean): Promise<LinePush> {
   let socket: net.Socket | null = null;
   try {
@@ -370,15 +438,8 @@ async function mikrotikPush(box: LineBox, lineName: string, up: boolean): Promis
       if (set.trap) return { state: "error", detail: "The router refused the change, so the network line did not change." };
     }
     if (!up) {
-      const active = await call(socket, holder, ["/ppp/active/print", "=.proplist=.id", `?name=${lineName}`]);
-      if (active.trap) {
-        return { state: "warn", detail: "The login is disabled on the router. The current session could not be dropped." };
-      }
-      for (const row of active.rows) {
-        if (!row[".id"]) continue;
-        const removed = await call(socket, holder, ["/ppp/active/remove", `=.id=${row[".id"]}`]);
-        if (removed.trap) return { state: "warn", detail: "The login is disabled on the router. The current session could not be dropped." };
-      }
+      const { left } = await dropSessions(socket, holder, lineName);
+      if (left) return { state: "warn", detail: "The login is disabled on the router. The current session could not be dropped." };
     }
     return {
       state: "ok",
@@ -421,6 +482,14 @@ function signedReply(packet: Buffer, requestAuth: Buffer, secret: string) {
   return received.length === expected.length && crypto.timingSafeEqual(received, expected);
 }
 
+/** The session is not on the router any more, so its record in radacct is an old one. */
+function sessionGone(reply: Buffer) {
+  for (let at = 20; at + 2 <= reply.length && reply[at + 1] >= 2; at += reply[at + 1]) {
+    if (reply[at] === 101 && reply[at + 1] === 6 && at + 6 <= reply.length) return reply.readUInt32BE(at + 2) === 503;
+  }
+  return false;
+}
+
 function disconnectSession(host: string, secret: string, username: string, sessionId: string) {
   const packet = disconnectPacket(secret, username, sessionId, host);
   const requestAuth = packet.subarray(4, 20);
@@ -439,7 +508,7 @@ function disconnectSession(host: string, secret: string, username: string, sessi
       clearTimeout(timer);
       socket.close();
       const code = message[0];
-      resolve((code === 41 || code === 42) && signedReply(message, requestAuth, secret) && code === 41);
+      resolve(signedReply(message, requestAuth, secret) && (code === 41 || (code === 42 && sessionGone(message))));
     });
     socket.send(packet, 3799, host, (error) => {
       if (!error) return;
@@ -458,6 +527,10 @@ function radiusMessage(error: unknown) {
     return "The RADIUS database did not accept an encrypted connection. Turn on TLS in MySQL or MariaDB.";
   }
   if (code === "ER_BAD_DB_ERROR") return "That RADIUS database name was not found.";
+  if (["ER_TABLEACCESS_DENIED_ERROR", "ER_COLUMNACCESS_DENIED_ERROR", "ER_DBACCESS_DENIED_ERROR", "ER_OPTION_PREVENTS_STATEMENT"].includes(code)) {
+    return "The RADIUS database accepted the login, but does not let it change radcheck and read radacct. Give it the rights shown in the steps in Settings.";
+  }
+  if (code === "ER_BAD_FIELD_ERROR") return "The radcheck or radacct table does not have the columns FreeRADIUS uses.";
   if (code === "ER_NO_SUCH_TABLE") return "The RADIUS database is missing radcheck or radacct.";
   if (
     code === "ENOTFOUND" ||
@@ -543,35 +616,116 @@ async function openRadius(box: LineBox, check: (socket: tls.TLSSocket) => Error 
   } finally {
     clearTimeout(timer);
   }
-  return conn.promise();
+  const ready = conn.promise();
+  /** A database that stops answering must not hold up the lines of every other ISP. */
+  const within = async <T>(work: Promise<T>) => {
+    let late: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        work,
+        new Promise<never>((_, reject) => {
+          late = setTimeout(() => {
+            conn.destroy();
+            reject(new BoxError("The RADIUS database did not answer."));
+          }, WAIT_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(late);
+    }
+  };
+  return {
+    query: async (sql: string) => (await within(ready.query(sql)))[0],
+    execute: async (sql: string, values: string[]) => (await within(ready.execute(sql, values)))[0],
+    destroy: () => conn.destroy(),
+    end: async () => {
+      await within(ready.end()).catch(() => {});
+    },
+  };
+}
+
+type Radius = Awaited<ReturnType<typeof openRadius>>;
+
+const rowsOf = <T>(result: unknown) => (Array.isArray(result) ? (result as T[]) : []);
+const IS_BLOCK = (row: { attribute?: unknown; value?: unknown }) => String(row.attribute).toLowerCase() === "auth-type" && String(row.value).toLowerCase() === "reject";
+
+/** Whether RADIUS has this username at all. Some set-ups keep only a group for it. */
+async function inGroup(conn: Radius, lineName: string) {
+  try {
+    return rowsOf(await conn.execute("SELECT username FROM radusergroup WHERE username = ? LIMIT 1", [lineName])).length > 0;
+  } catch (error) {
+    if (error instanceof BoxError) throw error;
+    return false; // No such table, or no right to read it.
+  }
 }
 
 async function radiusUpdate(box: LineBox, lineName: string, up: boolean): Promise<LinePush> {
   const conn = await openRadius(box);
+  let sessions: { nas: string; id: string }[] = [];
   try {
-    await conn.execute("DELETE FROM radcheck WHERE username = ? AND attribute = 'Auth-Type' AND op = ':=' AND value = 'Reject'", [lineName]);
-    if (up) return { state: "ok", detail: "The line can connect again." };
-    await conn.execute("INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Auth-Type', ':=', 'Reject')", [lineName]);
-    if (!box.coaSecret) {
-      return {
-        state: "warn",
-        detail: "The line is blocked for the next login. Add the disconnect secret in Settings to drop a session that is already online.",
-      };
+    const saved = rowsOf<{ attribute?: unknown; op?: unknown; value?: unknown }>(await conn.execute("SELECT attribute, op, value FROM radcheck WHERE username = ?", [lineName]));
+    if (saved.every(IS_BLOCK) && !(await inGroup(conn, lineName))) {
+      return { state: "error", detail: "That PPPoE username is not on RADIUS, so the network line did not change." };
     }
-    const [rows] = await conn.execute("SELECT nasipaddress, acctsessionid FROM radacct WHERE username = ? AND acctstoptime IS NULL", [lineName]);
-    const sessions = Array.isArray(rows) ? (rows as { nasipaddress?: unknown; acctsessionid?: unknown }[]) : [];
-    if (sessions.length === 0) return { state: "ok", detail: "The line is blocked on RADIUS." };
-    let failed = 0;
-    for (const session of sessions) {
-      const nas = String(session.nasipaddress ?? "");
-      const sessionId = String(session.acctsessionid ?? "");
-      // The address comes from the ISP's own database, so it gets the same check as the box.
-      const allowed = process.env.NODE_ENV !== "production" || isPublicAddress(nas);
-      if (!nas || !allowed || !(await disconnectSession(nas, box.coaSecret, lineName, sessionId))) failed += 1;
+    if (up) {
+      await conn.execute("DELETE FROM radcheck WHERE username = ? AND attribute = 'Auth-Type' AND op = ':=' AND value = 'Reject'", [lineName]);
+      return { state: "ok", detail: "The line can connect again." };
     }
-    if (failed === 0) return { state: "ok", detail: "The line is blocked on RADIUS and the current session was dropped." };
-    return { state: "warn", detail: "The line is blocked for the next login. The current session could not be dropped." };
+    if (!saved.some((row) => IS_BLOCK(row) && row.op === ":=")) {
+      await conn.execute("INSERT INTO radcheck (username, attribute, op, value) VALUES (?, 'Auth-Type', ':=', 'Reject')", [lineName]);
+    }
+    const open = await conn.execute("SELECT nasipaddress, acctsessionid FROM radacct WHERE username = ? AND acctstoptime IS NULL", [lineName]);
+    sessions = rowsOf<{ nasipaddress?: unknown; acctsessionid?: unknown }>(open).map((row) => ({ nas: String(row.nasipaddress ?? ""), id: String(row.acctsessionid ?? "") }));
   } finally {
-    await conn.end().catch(() => {});
+    await conn.end();
+  }
+  return endSessions(box, lineName, sessions);
+}
+
+/** The next login is blocked by now. What is left is somebody who is online already: they stay online until the session ends. */
+async function endSessions(box: LineBox, lineName: string, sessions: { nas: string; id: string }[]): Promise<LinePush> {
+  if (sessions.length === 0) return { state: "ok", detail: "The line is blocked on RADIUS." };
+  const done: LinePush = { state: "ok", detail: "The line is blocked on RADIUS and the current session was dropped." };
+  let why = "";
+  let waiting = sessions;
+  if (box.router) {
+    const answer = await dropOnRouter(box.router, lineName);
+    if ("error" in answer) why = ` ${answer.error}`;
+    else if (answer.dropped > 0) return done;
+    else {
+      // Not online there. For a session of this very router that settles it: radacct has an old record.
+      waiting = sessions.filter((session) => !answer.addresses.includes(session.nas));
+      if (waiting.length === 0) return { state: "ok", detail: "The line is blocked on RADIUS, and it is not online on the router." };
+      why = " It is not online on the router in Settings, but RADIUS shows it online on another one.";
+    }
+  }
+  if (box.coaSecret) {
+    const ended = await Promise.all(
+      waiting.map(({ nas, id }) => {
+        // The address comes from the ISP's own database, so it gets the same check as the box.
+        const allowed = net.isIP(nas) !== 0 && (process.env.NODE_ENV !== "production" || isPublicAddress(nas));
+        return allowed ? disconnectSession(nas, box.coaSecret, lineName, id) : false;
+      }),
+    );
+    if (ended.every(Boolean)) return done;
+  } else if (!box.router) why = " Add the router login in Settings, so the app can drop it.";
+  return { state: "warn", detail: `The line is blocked for the next login, but it may still be online. The current session could not be dropped.${why}` };
+}
+
+async function dropOnRouter(router: LineBox, lineName: string): Promise<{ dropped: number; addresses: string[] } | { error: string }> {
+  let socket: net.Socket | null = null;
+  try {
+    socket = await openRouter(router);
+    const holder = { buf: Buffer.alloc(0) };
+    await login(socket, holder, router.user, router.secret);
+    const { dropped, left } = await dropSessions(socket, holder, lineName);
+    if (left) return { error: "The router refused to drop it." };
+    if (dropped > 0) return { dropped, addresses: [] };
+    const { rows } = await call(socket, holder, ["/ip/address/print", "=.proplist=address"]);
+    return { dropped, addresses: rows.map((row) => (row.address ?? "").split("/")[0]) };
+  } catch (error) {
+    return { error: routerMessage(error) };
+  } finally {
+    socket?.destroy();
   }
 }
