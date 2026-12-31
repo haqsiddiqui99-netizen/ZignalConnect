@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { resetPortalPassword, tryLinesNow } from "@/lib/actions";
 import { BillingHistory } from "@/components/billing-history";
+import { LeaveCard, LeftCard } from "@/components/leaving-card";
 import { KeepForm } from "@/components/keep-form";
 import { ReminderForm } from "@/components/reminder-form";
 import { SubscriberBilling } from "@/components/subscriber-billing";
@@ -50,7 +51,7 @@ export default async function CustomerDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; notice?: string; tab?: string; line?: string; edit?: string; view?: string; history?: string }>;
+  searchParams: Promise<{ error?: string; notice?: string; tab?: string; line?: string; edit?: string; view?: string; history?: string; leave?: string; left_on?: string }>;
 }) {
   const session = await requireRole("admin");
   const { id } = await params;
@@ -60,13 +61,14 @@ export default async function CustomerDetailPage({
   const cutFailed = failedCut(person) && openBill(person).balance > 0 ? failedCut(person) : "";
   const tab = readTab(query.tab);
   const editing = tab === "account" && query.edit === "1";
+  const leaving = tab === "account" && query.leave === "1" && !person.left_on && person.status !== "write_off";
   const showArea = allows(session.productPlan, "areas");
   const billing = tab === "invoice" || tab === "plans";
   const plans = tab === "plans" || editing ? listPlans(session.providerId) : [];
   const reminders = tab === "reminders" ? listReminders(person.id) : [];
   const balance = tab === "reminders" ? openBill(person).balance : 0;
   const bill = { plan: person.plan_name, renewDate: person.renew_date, balance };
-  const presets = balance > 0 ? { upcoming: presetReminder("upcoming", bill), overdue: presetReminder("overdue", bill) } : null;
+  const presets = balance > 0 && !person.left_on ? { upcoming: presetReminder("upcoming", bill), overdue: presetReminder("overdue", bill) } : null;
   const payments = tab === "payment" || tab === "invoice" ? listPayments({ customerId: person.id }) : [];
   const savedCharges = billing ? listCustomerCharges(person.id) : [];
   const discounts = billing ? listCustomerDiscounts(person.id) : [];
@@ -90,7 +92,7 @@ export default async function CustomerDetailPage({
           </div>
           <p>{connectionId(person.id)}</p>
         </div>
-        <StatusPill status={person.status} renewDate={person.renew_date} />
+        <StatusPill status={person.status} renewDate={person.renew_date} left={person.left_on} />
       </header>
       <Banner error={query.error} notice={query.notice} />
       {cutFailed ? (
@@ -112,6 +114,7 @@ export default async function CustomerDetailPage({
           </form>
         </div>
       ) : null}
+      {person.left_on ? <LeftCard person={person} /> : null}
       <nav className="catalogue-tabs" aria-label="Subscriber">
         {TABS.map((item) => (
           <Link key={item.id} href={`/provider/subscriber/${person.id}?tab=${item.id}`} className={tab === item.id ? "active" : undefined}>
@@ -119,7 +122,9 @@ export default async function CustomerDetailPage({
           </Link>
         ))}
       </nav>
-      {tab === "account" ? (
+      {leaving ? (
+        <LeaveCard person={person} chosen={query.left_on ?? ""} />
+      ) : tab === "account" ? (
         editing ? (
           <article className="card">
             <SubscriberForm plans={plans} subscriber={person} showArea={showArea} />

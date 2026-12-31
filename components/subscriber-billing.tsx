@@ -346,13 +346,15 @@ export function SubscriberBilling({
   const later = [
     ...extraPlans.map((plan) => ({ ...plan, name: plan.plan_name })),
     ...charges.map((charge) => ({ ...charge, name: charge.label })),
-  ].filter((item) => linePeriods(person, item) === 0);
+  ].filter((item) => !person.left_on && linePeriods(person, item) === 0);
   const today = todayISO();
   const promised = isDate(person.promise_on) && person.promise_on >= today;
-  const canPromise = promiseAllowed(person, balance);
+  const canPromise = !person.left_on && promiseAllowed(person, balance);
   const dates = promiseWindow(person.renew_date, today);
-  const paymentDue = promised ? person.promise_on : person.renew_date;
-  const invoiceNote = promised
+  const paymentDue = promised ? person.promise_on : person.left_on && !(person.renew_date < person.left_on) ? person.left_on : person.renew_date;
+  const invoiceNote = person.left_on
+    ? `This is the final bill. They left on ${formatDate(person.left_on)}.`
+    : promised
     ? "Payment due date follows the promise. The original due date stays on this bill, and the next renewal stays on that cycle."
     : isDate(person.renew_date) && person.renew_date < today
       ? "Payment is overdue."
@@ -385,7 +387,8 @@ export function SubscriberBilling({
             <span>Note</span>
             <input name="note" placeholder="Receipt number, UPI reference, who paid" />
           </label>
-          {bill.due > 0 ? (
+          {bill.due > 0 && person.left_on ? <p className="fine">After full payment the final bill is closed. The line stays off.</p> : null}
+          {bill.due > 0 && !person.left_on ? (
             <p className="fine">
               {after.late
                 ? after.off > 0
@@ -405,7 +408,7 @@ export function SubscriberBilling({
       <article className="card">
         <h2>Open invoice</h2>
         <p className="fine">
-          {invoiceNote} These lines are not on a receipt yet. The amount due is {formatInr(balance)}.{partPaid === 0 ? "" : ahead > 0 ? ` ${formatInr(partPaid)} is already paid, so ${formatInr(ahead)} stays for later bills.` : ` ${formatInr(partPaid)} of ${formatInr(bill.due)} is already paid.`}
+          {invoiceNote} These lines are not on a receipt yet. The amount due is {formatInr(balance)}.{partPaid === 0 ? "" : ahead > 0 ? ` ${formatInr(partPaid)} is already paid, so ${formatInr(ahead)} ${person.left_on ? "is more than the bill" : "stays for later bills"}.` : ` ${formatInr(partPaid)} of ${formatInr(bill.due)} is already paid.`}
         </p>
         {bill.lines.length === 0 ? (
           <p>Nothing is waiting on the next bill.</p>
@@ -456,10 +459,10 @@ export function SubscriberBilling({
                 ? person.renew_date > today
                   ? `It closes by itself on ${formatDate(person.renew_date)} and the renewal moves on.`
                   : "It closes by itself within the hour and the renewal moves on."
-                : "Close it to move the renewal on."}{" "}
+                : person.left_on ? "Close it to settle the account." : "Close it to move the renewal on."}{" "}
               No new money is recorded.
             </p>
-            <SubmitButton pendingLabel="Closing…">{closesAlone ? "Close it now" : "Close bill and renew"}</SubmitButton>
+            <SubmitButton pendingLabel="Closing…">{closesAlone ? "Close it now" : person.left_on ? "Close final bill" : "Close bill and renew"}</SubmitButton>
           </form>
           <details className="add-fold">
             <summary>Record another payment</summary>

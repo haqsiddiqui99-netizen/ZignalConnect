@@ -1,6 +1,7 @@
 import { billCycleLabel, cycleAmount } from "@/lib/bill-cycle";
 import { getDb, many, one, run } from "@/lib/db";
 import { formatDate, formatInr, isDate, nowStamp } from "@/lib/format";
+import { lineStatusLabel } from "@/lib/line-status";
 
 /** One field that changed, in the words shown on the page. An added item has no `from`, and a removed one has no `to`. */
 export type FieldChange = { field: string; from: string; to: string };
@@ -123,6 +124,12 @@ export function recordLineCut(person: { id: number; plan_name: string; renew_dat
     { field: "Status", from: "Active", to: "Disconnect" },
     { field: "Reason", from: `Bill due ${dateText(person.renew_date)}`, to: why },
   ]);
+}
+
+/** Keeps that somebody closed their connection, or has it again. A status is given by its value, anything else as text. */
+export function recordLeaving(person: { id: number; plan_name: string }, by: string, from: string, to: string) {
+  const text = (value: string) => value.replace(/\d{4}-\d{2}-\d{2}$/, (date) => dateText(date));
+  keepChange(person.id, by, "Line status", person.plan_name, "changed", [{ field: "Status", from: lineStatusLabel(text(from)), to: lineStatusLabel(text(to)) }]);
 }
 
 const PAYMENT_ITEM = "Payment";

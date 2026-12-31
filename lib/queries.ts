@@ -72,6 +72,11 @@ export type Subscriber = {
   /** See `BillPerson` for these two. */
   bill_from: string;
   plan_parts: string;
+  /** The day they closed the connection, or empty. See lib/leaving.ts for these four. */
+  left_on: string;
+  left_used: string;
+  left_paid: number;
+  left_was: string;
   isp_gstin: string;
   offers_opt_out: number;
   user_code: string;
@@ -246,6 +251,9 @@ export type ProviderRecord = {
   agent_rate: number;
 };
 
+/** Subscribers of today, as `c`: not somebody who left, and not one the ISP has given up on. Only these count toward the plan and as overdue. */
+export const CURRENT = "c.left_on = '' AND c.status <> 'write_off'";
+
 export const subscriberSelect = `
   SELECT
     c.id, c.user_id, u.name, u.email, c.mobile, c.address, c.city, c.pincode, c.state, c.country, c.area, c.status,
@@ -253,7 +261,7 @@ export const subscriberSelect = `
     p.description AS plan_description, c.renew_date, c.installation_date, c.notes,
     CASE WHEN c.plan_cycle <> '' THEN c.plan_cycle ELSE c.bill_cycle END AS bill_cycle, c.plan_amount, c.plan_cycle, c.reminders, c.plan_frequency, c.plan_tax_included, c.plan_tax_percent,
     c.plan_billed, c.invoice_tax_included, c.invoice_tax_percent, c.password_via, c.line_name,
-    c.account_category, c.disconnect_unpaid, c.promise_on, c.promise_was_down, c.cut_for, c.cut_error, c.cut_error_for, c.line_error, c.off_since, c.off_days, c.bill_day, c.bill_from, c.plan_parts, c.offers_opt_out, c.user_code,
+    c.account_category, c.disconnect_unpaid, c.promise_on, c.promise_was_down, c.cut_for, c.cut_error, c.cut_error_for, c.line_error, c.off_since, c.off_days, c.bill_day, c.bill_from, c.plan_parts, c.left_on, c.left_used, c.left_paid, c.left_was, c.offers_opt_out, c.user_code,
     (SELECT gstin FROM providers WHERE id = u.provider_id) AS isp_gstin
   FROM customers c
   JOIN users u ON u.id = c.user_id
@@ -383,7 +391,7 @@ export function providerDeskFacts(providerId: number) {
       `SELECT COUNT(*) AS n
        FROM customers c
        JOIN users u ON u.id = c.user_id
-       WHERE u.provider_id = ? AND c.renew_date < ?`,
+       WHERE u.provider_id = ? AND c.renew_date < ? AND ${CURRENT}`,
       providerId,
       todayISO(),
     )?.n ?? 0;
@@ -407,7 +415,7 @@ export function getUsage(providerId: number) {
   const provider = getProvider(providerId);
   const plan = provider?.product_plan && isProductPlan(provider.product_plan) ? provider.product_plan : "pro";
   const customers = one<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM customers c JOIN users u ON u.id = c.user_id WHERE u.provider_id = ?",
+    `SELECT COUNT(*) AS n FROM customers c JOIN users u ON u.id = c.user_id WHERE u.provider_id = ? AND ${CURRENT}`,
     providerId,
   );
   const staff = one<{ n: number }>(
@@ -602,16 +610,16 @@ export function nextFreeCatalogueCode(providerId: number, category: "RC" | "NRC"
 
 export function subscriberStatusCounts(providerId: number) {
   const rows = many<{ status: string; n: number }>(
-    `SELECT c.status, COUNT(*) AS n
+    `SELECT CASE WHEN c.left_on <> '' THEN 'left' ELSE c.status END AS status, COUNT(*) AS n
      FROM customers c
      JOIN users u ON u.id = c.user_id
      WHERE u.provider_id = ?
-     GROUP BY c.status`,
+     GROUP BY 1`,
     providerId,
   );
-  const counts = { active: 0, suspended: 0, disconnected: 0, collection: 0, write_off: 0 };
+  const counts = { active: 0, suspended: 0, disconnected: 0, collection: 0, write_off: 0, left: 0 };
   for (const row of rows) {
-    if (isLineStatus(row.status)) counts[row.status] = row.n;
+    if (row.status === "left" || isLineStatus(row.status)) counts[row.status] = row.n;
   }
   return counts;
 }
@@ -627,6 +635,9 @@ export function listSubscribers(providerId: number, filters: { q?: string; statu
     where.push("(u.name LIKE ? OR u.email LIKE ? OR c.user_code LIKE ? OR c.mobile LIKE ? OR c.city LIKE ? OR c.address LIKE ? OR c.area LIKE ?)");
     params.push(like, like, like, like, like, like, like);
   }
+  // Somebody who left is found by name, or under Left. They stay out of every other list.
+  if (filters.status === "left") where.push("c.left_on <> ''");
+  else if (!q || (filters.status && isLineStatus(filters.status))) where.push("c.left_on = ''");
   if (filters.status && isLineStatus(filters.status)) {
     where.push("c.status = ?");
     params.push(filters.status);
@@ -634,10 +645,10 @@ export function listSubscribers(providerId: number, filters: { q?: string; statu
   if (filters.line === "none") where.push(NO_LINE_NAME);
   if (filters.billing === "taxed") where.push(TAX_ADDED);
   if (filters.billing === "overdue") {
-    where.push("c.renew_date < ?");
+    where.push("c.renew_date < ?", CURRENT);
     params.push(today);
   } else if (filters.billing === "due") {
-    where.push("c.renew_date >= ? AND c.renew_date <= ?");
+    where.push("c.renew_date >= ? AND c.renew_date <= ?", CURRENT);
     params.push(today, addDays(today, 7));
   }
 
@@ -973,7 +984,7 @@ export function dashboard(providerId: number) {
     soon,
   );
   const overdue = one<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM customers c WHERE ${scope} AND c.renew_date < ?`,
+    `SELECT COUNT(*) AS n FROM customers c WHERE ${scope} AND c.renew_date < ? AND ${CURRENT}`,
     providerId,
     today,
   );
@@ -987,7 +998,7 @@ export function dashboard(providerId: number) {
     next,
   );
   const renewals = many<Subscriber>(
-    `${subscriberSelect} WHERE u.provider_id = ? AND c.renew_date <= ? ORDER BY c.renew_date ASC LIMIT 8`,
+    `${subscriberSelect} WHERE u.provider_id = ? AND c.renew_date <= ? AND ${CURRENT} ORDER BY c.renew_date ASC LIMIT 8`,
     providerId,
     horizon,
   );
@@ -999,7 +1010,7 @@ export function dashboard(providerId: number) {
     collected: collected?.n ?? 0,
     renewals,
     recent: listPayments({ providerId }).slice(0, 6),
-    subscribers: one<{ n: number }>(`SELECT COUNT(*) AS n FROM customers c WHERE ${scope}`, providerId)?.n ?? 0,
+    subscribers: one<{ n: number }>(`SELECT COUNT(*) AS n FROM customers c WHERE ${scope} AND ${CURRENT}`, providerId)?.n ?? 0,
     plans: one<{ n: number }>("SELECT COUNT(*) AS n FROM plans WHERE provider_id = ? AND listed = 1", providerId)?.n ?? 0,
   };
 }
@@ -1094,10 +1105,10 @@ export function operatorDesk() {
             (SELECT u.email FROM users u WHERE u.provider_id = p.id AND u.is_owner = 1 LIMIT 1) AS owner_email,
             (SELECT MAX(u.last_login) FROM users u WHERE u.provider_id = p.id AND u.role = 'admin' AND u.last_login != '') AS last_login,
             (SELECT COUNT(*) FROM users u WHERE u.provider_id = p.id AND u.role = 'admin') AS staff,
-            (SELECT COUNT(*) FROM customers c JOIN users u ON u.id = c.user_id WHERE u.provider_id = p.id) AS subscribers,
+            (SELECT COUNT(*) FROM customers c JOIN users u ON u.id = c.user_id WHERE u.provider_id = p.id AND ${CURRENT}) AS subscribers,
             (SELECT COUNT(*) FROM customers c JOIN users u ON u.id = c.user_id WHERE u.provider_id = p.id AND c.status = 'active') AS active,
             (SELECT COUNT(*) FROM customers c JOIN users u ON u.id = c.user_id WHERE u.provider_id = p.id AND c.status = 'suspended') AS paused,
-            (SELECT COUNT(*) FROM customers c JOIN users u ON u.id = c.user_id WHERE u.provider_id = p.id AND c.renew_date < ?) AS overdue
+            (SELECT COUNT(*) FROM customers c JOIN users u ON u.id = c.user_id WHERE u.provider_id = p.id AND c.renew_date < ? AND ${CURRENT}) AS overdue
      FROM providers p
      WHERE EXISTS (SELECT 1 FROM users o WHERE o.provider_id = p.id AND o.is_owner = 1 AND o.email_verified = 1)
      ORDER BY p.name`,
@@ -1422,7 +1433,7 @@ export type OfferTarget = {
 };
 
 function audienceWhere(providerId: number, audience: OfferAudience) {
-  const where = ["u.provider_id = ?"];
+  const where = ["u.provider_id = ?", "c.left_on = ''"];
   const params: Array<string | number> = [providerId];
   if (audience.all) return { where, params };
   const within = (column: string, values: Array<string | number>) => {

@@ -68,6 +68,7 @@ import { RENEW_DAYS, deskTerm, dropDoubleFee, lateDeskFee, markUpgradePaid, next
 import { accountUpdate, saveAccountUpdate } from "@/lib/import-account";
 import { MISS_LIMIT, hasBox, keepLineError, retryLines, setLine } from "@/lib/line-sync";
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
+import { asLeft, bringBack, giveUpFinalBill, leavingWindow, markLeft, undoLeft } from "@/lib/leaving";
 import { noteAddedOff, noteLineStatus, renewalAfterPayment } from "@/lib/off-days";
 import { planChange } from "@/lib/plan-change";
 import { postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
@@ -732,6 +733,14 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
   if (!current) go("/provider/subscriber", { error: "That subscriber was not found." });
   const parsed = readSubscriberInput(formData, session.providerId, session.productPlan);
   if (!parsed.ok) return { error: parsed.error };
+  if (current.left_on && (parsed.value.planId !== current.plan_id || parsed.value.installationDate !== current.installation_date || parsed.value.status !== current.status)) {
+    return { error: "This subscriber has left, so the plan, the dates and the line status cannot be changed. Bring them back first." };
+  }
+  // Somebody written off does not count toward the desk's limit, so there has to be room to have them back.
+  if (current.status === "write_off" && parsed.value.status !== "write_off" && !current.left_on) {
+    const full = capBlock(getUsage(session.providerId));
+    if (full) return { error: full };
+  }
   // The cycle comes with the main plan's price, so it is changed with Change Plan, not here.
   const input = { ...parsed.value, billCycle: current.bill_cycle };
 
@@ -945,6 +954,60 @@ export async function completePasswordReset(formData: FormData) {
   redirect(row.role === "admin" ? "/provider" : "/subscriber");
 }
 
+/** Somebody closed their connection. The page showed the final bill for this date. */
+export async function markSubscriberLeft(formData: FormData) {
+  const session = await requireRole("admin");
+  const id = Number(formData.get("customer_id"));
+  const current = getSubscriber(id, session.providerId);
+  if (!current) go("/provider/subscriber", { error: "That subscriber was not found." });
+  const page = `/provider/subscriber/${id}`;
+  if (current.left_on) go(page, { error: "This subscriber is already marked as left." });
+  const leftOn = readText(formData, "left_on");
+  const window = leavingWindow(current);
+  if (!isDate(leftOn) || leftOn < window.earliest || leftOn > window.latest) {
+    go(page, { leave: "1", error: `Choose a day from ${formatDate(window.earliest)} to today.` });
+  }
+  // Nobody agrees to a bill they did not see.
+  if (Number(formData.get("due")) !== openBill(asLeft(current, leftOn)).due) {
+    go(page, { leave: "1", left_on: leftOn, error: "The bill changed since this page was opened. Check the final bill again." });
+  }
+  const bill = markLeft(current, session.providerId, leftOn, session.name);
+  const line = current.status === "active" ? await syncNetworkLine(session.providerId, current, false, { quietIfIdle: true }) : { detail: "" };
+  refresh();
+  go(page, {
+    tab: "invoice",
+    notice: `${current.name} is marked as left on ${formatDate(leftOn)}. ${bill.balance > 0 ? `The final bill has ${formatInr(bill.balance)} to pay.` : "Nothing is left to pay."}${line.detail ? ` ${line.detail}` : ""}`,
+  });
+}
+
+/** Takes back a mistake, starts a new bill for somebody who returns, or gives up on an unpaid final bill. */
+export async function changeLeft(formData: FormData) {
+  const session = await requireRole("admin");
+  const id = Number(formData.get("customer_id"));
+  const current = getSubscriber(id, session.providerId);
+  if (!current) go("/provider/subscriber", { error: "That subscriber was not found." });
+  const page = `/provider/subscriber/${id}`;
+  if (!current.left_on) go(page, { error: "This subscriber is not marked as left." });
+  const change = readText(formData, "change");
+  if (change === "write_off") {
+    if (!giveUpFinalBill(current, session.name)) go(page, { error: "There is no unpaid final bill to write off." });
+    refresh();
+    go(page, { notice: "The final bill is written off. It no longer shows under Payments due." });
+  }
+  // They count toward the desk's limit again.
+  const usage = getUsage(session.providerId);
+  const full = (change === "back" ? trialBlock(usage) : "") || capBlock(usage);
+  if (full) go(page, { error: full });
+  if (change === "undo" && !undoLeft(current, session.name)) go(page, { error: "The final bill is already paid, so this cannot be taken back. Use Bring back." });
+  if (change === "back" && !bringBack(current, session.name)) go(page, { error: "The final bill is not paid yet. Record the payment first." });
+  const now = getSubscriber(id, session.providerId)!;
+  const line = now.status === "active" ? await syncNetworkLine(session.providerId, now, true, { quietIfIdle: true }) : { detail: "" };
+  refresh();
+  go(page, {
+    notice: `${change === "back" ? `${now.name} is back. A new bill starts today and is due on ${formatDate(now.renew_date)}.` : `${now.name} is no longer marked as left. The due date is ${formatDate(now.renew_date)}, as before.`}${line.detail ? ` ${line.detail}` : ""}`,
+  });
+}
+
 export async function savePromise(formData: FormData) {
   const session = await requireRole("admin");
   const id = Number(formData.get("customer_id"));
@@ -956,6 +1019,7 @@ export async function savePromise(formData: FormData) {
   if (!isDate(date) || date < window.earliest || date > window.latest) {
     go(`/provider/subscriber/${id}`, { tab: "invoice", error: "Pick a promise date within 14 days after the renewal date." });
   }
+  if (current.left_on) go(`/provider/subscriber/${id}`, { tab: "invoice", error: "This subscriber has left, so there is no line to keep on." });
   if (!promiseAllowed(current, openBill(current).balance)) {
     go(`/provider/subscriber/${id}`, { tab: "invoice", error: "A promise is for an active line that is due, or a line that is already disconnected." });
   }
@@ -1017,7 +1081,7 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
   const extra = Math.max(0, amount - balance);
   const token = `${double?.token ?? ""}|${extra}`;
   if ((double || extra > 0) && readText(formData, "separate_payment") !== token) {
-    const more = extra > 0 ? `${balance > 0 ? `The amount due is ${formatInr(balance)}. ${formatInr(extra)} is extra` : `Nothing is due now, so all of ${formatInr(amount)} is extra`} and will be kept for later bills.` : "";
+    const more = extra > 0 ? `${balance > 0 ? `The amount due is ${formatInr(balance)}. ${formatInr(extra)} is extra` : `Nothing is due now, so all of ${formatInr(amount)} is extra`} and ${current.left_on ? "this subscriber has left, so it would have to be returned" : "will be kept for later bills"}.` : "";
     return { error: [more, double ? double.text : "Nothing is saved yet. Check the amount."].filter(Boolean).join(" "), confirm: { name: "separate_payment", value: token, label: `Record ${formatInr(amount)} anyway` } };
   }
 
@@ -1058,7 +1122,7 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
     throw error;
   }
 
-  if (kind === "full" && current.status !== "active") {
+  if (kind === "full" && current.status !== "active" && !current.left_on) {
     const line = await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true });
     if (line.state === "error" || line.state === "warn") {
       refresh();
@@ -1081,6 +1145,10 @@ export async function closeCoveredBill(formData: FormData) {
   if (!current) go("/provider/subscriber", { error: "That subscriber was not found." });
   const closed = closeCovered(current, `Closed by ${session.name}`);
   if (!closed) go(`/provider/subscriber/${id}`, { tab: "invoice", error: "This bill still has a balance to pay." });
+  if (current.left_on) {
+    refresh();
+    go(`/provider/subscriber/${id}`, { tab: "invoice", notice: `Final bill closed.${closed.advance > 0 ? ` ${formatInr(closed.advance)} was paid more than the bill.` : ""}` });
+  }
   const line = current.status !== "active" ? await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true }) : { detail: "" };
   refresh();
   go(`/provider/subscriber/${id}`, {
@@ -1098,6 +1166,11 @@ function billingCustomer(providerId: number, formData: FormData) {
   const current = getSubscriber(id, providerId);
   if (!current) go("/provider/subscriber", { error: "That subscriber was not found." });
   return current;
+}
+
+/** A final bill is for the plans in use up to the last day, so those stay as they were. */
+function plansStay(current: { id: number; left_on: string }) {
+  if (current.left_on) billingGo(current.id, { error: "This subscriber has left, so the plans cannot be changed. Bring them back first." });
 }
 
 function billingTax(formData: FormData) {
@@ -1125,6 +1198,7 @@ function keepPlanParts(customerId: number, change: { billFrom: string; planParts
 export async function saveSubscriberPlan(formData: FormData) {
   const session = await requireRole("admin");
   const current = billingCustomer(session.providerId, formData);
+  plansStay(current);
   const token = String(formData.get("plan_id") ?? "");
   const customName = readText(formData, "plan_custom_name");
   const cycle = readText(formData, "frequency");
@@ -1177,6 +1251,7 @@ export async function saveSubscriberPlan(formData: FormData) {
 export async function saveExtraPlan(formData: FormData) {
   const session = await requireRole("admin");
   const current = billingCustomer(session.providerId, formData);
+  plansStay(current);
   const extraId = Number(formData.get("extra_id") || 0);
   const token = String(formData.get("plan_id") ?? "");
   const customName = readText(formData, "plan_custom_name");
@@ -1254,6 +1329,7 @@ export async function saveExtraPlan(formData: FormData) {
 export async function disconnectExtraPlan(formData: FormData) {
   const session = await requireRole("admin");
   const current = billingCustomer(session.providerId, formData);
+  plansStay(current);
   const extraId = Number(formData.get("extra_id"));
   const back = `disconnect-${extraId}`;
   const plan = one<{
@@ -1568,6 +1644,9 @@ export async function sendReminder(formData: FormData) {
 
   const preset = readText(formData, "preset");
   const { balance } = openBill(current);
+  if (current.left_on && (preset === "upcoming" || preset === "overdue" || channel === "whatsapp")) {
+    go(`/provider/subscriber/${id}`, { tab: "reminders", error: "The ready-made reminders are for a running line. Write your own, or send the final bill from Payments due." });
+  }
   if ((preset === "upcoming" || preset === "overdue" || channel === "whatsapp") && balance <= 0) {
     go(`/provider/subscriber/${id}`, { tab: "reminders", error: "Nothing is left to pay on this bill." });
   }
@@ -1668,7 +1747,8 @@ export async function whatsAppDueReminders(formData: FormData) {
   const { only, back, rows } = readDueList(formData, session);
   if (!allows(session.productPlan, "sms")) go("/provider/dues", { ...back, error: "This desk plan does not include WhatsApp reminders." });
   if (!whatsAppRemindersReady()) go("/provider/dues", { ...back, error: "Automatic WhatsApp is not connected yet, so no reminder was sent." });
-  const ready = whatsAppableDues(rows());
+  // The wording approved by Meta is about keeping the internet on, which is wrong for somebody who has left.
+  const ready = whatsAppableDues(rows()).filter((row) => !row.left);
   if (ready.length === 0) {
     go("/provider/dues", { ...back, error: "Nobody here needs a WhatsApp. They were reminded today, their mobile is not valid, or their reminder is on hold." });
   }
@@ -1831,7 +1911,7 @@ export async function payBill(formData: FormData) {
     lineItems: bill.lineItems,
   });
 
-  if (current.status !== "active") await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true });
+  if (current.status !== "active" && !current.left_on) await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true });
   refresh();
   go(`/subscriber/receipt/${paymentId}`);
 }
@@ -1931,7 +2011,7 @@ export async function sendUpiPayment(formData: FormData) {
     nowStamp(),
   );
   refresh();
-  go("/subscriber/pay", { notice: `UPI reference ${utr} was sent to ${session.brandName}. The renewal moves when they confirm the money arrived.` });
+  go("/subscriber/pay", { notice: `UPI reference ${utr} was sent to ${session.brandName}. ${current.left_on ? "Your final bill is settled" : "The renewal moves"} when they confirm the money arrived.` });
 }
 
 export async function confirmUpiPayment(formData: FormData) {
@@ -1952,7 +2032,7 @@ export async function confirmUpiPayment(formData: FormData) {
     go("/provider", { error: `${claim.customer_name}'s bill changed just now. Check the UPI payment again, then confirm.` });
   }
   const { kind, left } = settleClaim(current, claim, session.name);
-  const line = kind === "full" && current.status !== "active" ? await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true }) : null;
+  const line = kind === "full" && current.status !== "active" && !current.left_on ? await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true }) : null;
   const still = line?.state === "error" ? ` The line is not on yet. ${line.detail}` : "";
   refresh();
   if (kind === "partial") {
@@ -1962,7 +2042,7 @@ export async function confirmUpiPayment(formData: FormData) {
     });
   }
   const extra = gap < 0 ? ` It was ${formatInr(-gap)} more than the bill, and that is kept for later bills.` : "";
-  go("/provider", { notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed. The renewal moved and the receipt is issued.${extra}${still}` });
+  go("/provider", { notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed. ${current.left_on ? "The final bill is paid" : "The renewal moved"} and the receipt is issued.${extra}${still}` });
 }
 
 export async function rejectUpiPayment(formData: FormData) {
@@ -2537,6 +2617,7 @@ export async function importCustomers(formData: FormData) {
       }
       const lineName = (row.cells.lineName ?? "").trim();
       const person = existing ? getSubscriber(existing.customerId, session.providerId) : undefined;
+      if (person?.left_on && planRows.length > 0) fail(row.line, `Account, row ${row.line}: ${person.name} has left, so no plan can be added. Bring them back first.`);
       const account = person && row.line > 0 ? accountUpdate(person, session.providerId, row.cells, allows(session.productPlan, "areas"), dated) : null;
       for (const error of account?.errors ?? []) fail(row.line, `Account, row ${row.line}: ${error}`);
       if (lineName && problems.length === 0) {
@@ -2933,7 +3014,7 @@ export async function recordHeldPayment(formData: FormData) {
     refresh();
     go("/provider/payments", { error: done.error });
   }
-  const line = done.kind === "full" && done.person.status !== "active" ? await syncNetworkLine(session.providerId, done.person, true, { quietIfIdle: true }) : null;
+  const line = done.kind === "full" && done.person.status !== "active" && !done.person.left_on ? await syncNetworkLine(session.providerId, done.person, true, { quietIfIdle: true }) : null;
   const still = line?.state === "error" ? ` The line is not on yet. ${line.detail}` : "";
   refresh();
   go("/provider/payments", { notice: `${formatInr(done.amount)} from ${done.person.name} recorded.${still}` });

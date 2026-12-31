@@ -172,7 +172,7 @@ export default async function PaymentsDuePage({
                       <div className="fine">
                         {formatDate(row.dueOn)}
                         {row.promised ? " · Promise to Pay" : ""}
-                        {row.status !== "active" ? ` · ${lineStatusLabel(row.status)}` : ""}
+                        {row.left ? ` · Left ${formatDate(row.left)}` : row.status !== "active" ? ` · ${lineStatusLabel(row.status)}` : ""}
                       </div>
                       {row.cutFailed ? <div className="due-failed">Still connected. {row.cutFailed}</div> : null}
                     </td>
@@ -195,7 +195,7 @@ export default async function PaymentsDuePage({
                         <div className="due-actions">
                           {!whatsappReady ? null : !row.whatsappLink ? (
                             <span className="fine">No valid mobile</span>
-                          ) : !whatsappSends ? (
+                          ) : !whatsappSends || row.left ? (
                             <WhatsAppRemind id={row.id} href={row.whatsappLink} name={row.name} again={sentToday(row.whatsappAt)} />
                           ) : sentToday(row.whatsappAt) ? (
                             <span className="fine">WhatsApp today</span>

@@ -11,7 +11,7 @@ import { requireOperator } from "@/lib/auth";
 import { billCycleLabel } from "@/lib/bill-cycle";
 import { BILL_TERMS, CATALOG, isBillTerm, isProductPlan, termQuote } from "@/lib/entitlements";
 import { formatClock, formatDate, formatInr, formatStamp, isDate, todayISO } from "@/lib/format";
-import { LINE_STATUSES } from "@/lib/line-status";
+import { LINE_STATUSES, LIST_STATUSES } from "@/lib/line-status";
 import { savedPaymentLine } from "@/lib/pay-instrument";
 import { promiseWindow, settleExpiredDeskPromises } from "@/lib/promise-pay";
 import { DeskFeeFlags, deskFeeFor } from "@/components/desk-fee-table";
@@ -620,7 +620,7 @@ export default async function ProviderDeskPage({
           <span>All subscribers</span>
           <b>{total}</b>
         </article>
-        {LINE_STATUSES.map((item) => (
+        {LIST_STATUSES.map((item) => (
           <article key={item.value} className="stat">
             <span>{item.label}</span>
             <b>{counts[item.value]}</b>
@@ -695,7 +695,7 @@ export default async function ProviderDeskPage({
           </select>
           <select name="status" defaultValue={query.status ?? ""}>
             <option value="">Any status</option>
-            {LINE_STATUSES.map((item) => (
+            {LIST_STATUSES.map((item) => (
               <option key={item.value} value={item.value}>
                 {item.label}
               </option>
@@ -751,7 +751,7 @@ export default async function ProviderDeskPage({
                         {promised ? <div className="fine">Promise to Pay</div> : null}
                       </td>
                       <td>
-                        <StatusPill status={person.status} renewDate={person.renew_date} />
+                        <StatusPill status={person.status} renewDate={person.renew_date} left={person.left_on} />
                       </td>
                     </tr>
                   );

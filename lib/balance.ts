@@ -72,11 +72,17 @@ type Undo = {
   billDay?: number;
   /** Where the bill started. */
   billFrom?: string;
+  /** Only on a payment from somebody who has left: whether their final bill was paid before it. */
+  leftPaid?: number;
 };
 
 /** Keeps the days the open bill is for with a payment toward it, for the receipt. Call it before the due date moves on. */
-export function keepPeriod(paymentId: number, person: Parameters<typeof openPeriod>[0]) {
-  const { from, to } = openPeriod(person);
+export function keepPeriod(paymentId: number, person: Parameters<typeof openPeriod>[0] & Pick<BillPerson, "left_on" | "left_used" | "left_paid">) {
+  let { from, to } = openPeriod(person);
+  if (person.left_on) {
+    to = person.left_used || person.left_on;
+    if (person.left_paid || to <= from) from = to = "";
+  }
   run("UPDATE payments SET billed_from = ?, billed_to = ? WHERE id = ?", from, to, paymentId);
 }
 
@@ -108,6 +114,15 @@ export function closeBill(
     billFrom: openPeriod(person).from,
   };
   keepPeriod(paymentId, person);
+  if (person.left_on) {
+    // A final bill. No renewal moves, and the line stays off.
+    const last: Undo = { ...undo, offDays: person.off_days, billFrom: person.bill_from, leftPaid: person.left_paid ?? 0 };
+    for (const id of undo.charges) run("UPDATE customer_charges SET billed = 1 WHERE id = ?", id);
+    for (const id of usedDiscounts) run("UPDATE customer_discounts SET billed = 1 WHERE id = ? AND frequency = 'once'", id);
+    run("UPDATE customers SET left_paid = 1, plan_billed = CASE WHEN plan_frequency = 'once' THEN 1 ELSE plan_billed END WHERE id = ?", person.id);
+    run("UPDATE payments SET undo = ?, advance = ? WHERE id = ?", JSON.stringify(last), advance, paymentId);
+    return;
+  }
   // The database keeps the bill day by itself. Only days off give a new one, which a short month could hide.
   const newDay = (renews: string) => billDay(addDays(renews, off));
   const move = (table: Undo["lines"][number]["table"], line: { id: number; renews_on: string; bill_cycle: string; bill_day: number }) => {
@@ -210,6 +225,9 @@ function cancelOne(person: { id: number; renew_date: string }, providerId: numbe
   const receipt = incomeDocument(payment.id, { role: "admin", providerId, uid: 0 });
   if (!receipt) return { ok: false, error: "That payment was not found on this account." };
   const undo = full ? (JSON.parse(payment.undo) as Undo) : null;
+  if (undo?.leftPaid !== undefined && !one("SELECT id FROM customers WHERE id = ? AND left_on <> ''", person.id)) {
+    return { ok: false, error: "This payment closed a final bill, and the subscriber has come back since. Edit the payment instead." };
+  }
   {
     run(
       "INSERT INTO cancelled_payments (id, customer_id, amount, method, reference, paid_at, reason, cancelled_at, cancelled_by, receipt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -247,6 +265,7 @@ function cancelOne(person: { id: number; renew_date: string }, providerId: numbe
         if (undo.billDay) run("UPDATE customers SET bill_day = ? WHERE id = ?", undo.billDay, person.id);
         // The plan can have another cycle by now, so the start of the bill is not worked out again.
         if (undo.billFrom) run("UPDATE customers SET bill_from = ? WHERE id = ?", undo.billFrom, person.id);
+        if (undo.leftPaid !== undefined) run("UPDATE customers SET left_paid = ? WHERE id = ?", undo.leftPaid, person.id);
         if (undo.planBilled) run("UPDATE customers SET plan_billed = 0 WHERE id = ?", person.id);
         // A line edited since the payment keeps its new date.
         for (const line of undo.lines) {

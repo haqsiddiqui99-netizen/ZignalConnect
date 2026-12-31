@@ -32,6 +32,8 @@ export type DueRow = {
   userCode: string;
   planName: string;
   status: Subscriber["status"];
+  /** The day they closed the connection. Then this is their final bill. */
+  left: string;
   dueOn: string;
   days: number;
   promised: boolean;
@@ -62,7 +64,7 @@ export function sentToday(stamp: string, today = todayISO()) {
   return stamp.slice(0, 10) === today;
 }
 
-function dueMessage(input: { name: string; isp: string; plan: string; dueOn: string; days: number; balance: number; partPaid: number; down: boolean }) {
+function dueMessage(input: { name: string; isp: string; plan: string; dueOn: string; days: number; balance: number; partPaid: number; down: boolean; left: string }) {
   const amount = formatInr(input.balance);
   const date = formatDate(input.dueOn);
   const received = input.partPaid > 0 ? ` This is the balance after the ${formatInr(input.partPaid)} we have received.` : "";
@@ -75,6 +77,10 @@ function dueMessage(input: { name: string; isp: string; plan: string; dueOn: str
     title = "Payment overdue";
     ask = `Your payment of ${amount} for ${input.plan} was due on ${date} and is still open.${received} Please pay now to ${input.down ? "restore" : "keep"} your connection${input.down ? "" : " running"}.`;
   }
+  if (input.left) {
+    title = "Final bill";
+    ask = `Your connection for ${input.plan} was closed on ${formatDate(input.left)}. Your final bill has ${amount} to pay.${received} Please pay it to settle your account.`;
+  }
   const body = `${ask} If you have already paid, please ignore this message.`;
   return { title, body, whatsapp: whatsAppText(input.name, body, input.isp) };
 }
@@ -82,11 +88,13 @@ function dueMessage(input: { name: string; isp: string; plan: string; dueOn: str
 /**
  * Every subscriber with a bill that is overdue or due within a week, oldest first.
  * Paused and written-off lines are left out, as they are for the automatic emails.
+ * Somebody who left is listed until their final bill is paid or written off.
  * A live promise moves the due date to the promised day.
  */
 export function listDues(providerId: number, ispName: string, onlyId = 0): DueRow[] {
   const today = todayISO();
-  const inScope = `u.provider_id = ? AND c.renew_date <= ? AND c.status NOT IN ('suspended', 'write_off')${onlyId ? " AND c.id = ?" : ""}`;
+  const inScope = `u.provider_id = ? AND ((c.left_on = '' AND c.renew_date <= ? AND c.status <> 'suspended') OR (c.left_on <> '' AND (c.left_paid = 0
+    OR EXISTS (SELECT 1 FROM customer_charges x WHERE x.customer_id = c.id AND x.frequency = 'once' AND x.billed = 0)))) AND c.status <> 'write_off'${onlyId ? " AND c.id = ?" : ""}`;
   const params: (string | number)[] = [providerId, addDays(today, DUE_AHEAD_DAYS), ...(onlyId ? [onlyId] : [])];
   const people = many<Subscriber>(`${subscriberSelect} WHERE ${inScope}`, ...params);
   if (people.length === 0) return [];
@@ -115,7 +123,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
     }).due;
     if (bill <= 0) continue;
     const promised = isDate(person.promise_on) && person.promise_on >= today;
-    const dueOn = promised ? person.promise_on : person.renew_date;
+    const dueOn = promised ? person.promise_on : person.left_on && !(person.renew_date < person.left_on) ? person.left_on : person.renew_date;
     const days = daysUntil(dueOn);
     if (days > DUE_AHEAD_DAYS) continue;
     const partPaid = parts.partPaid.get(person.id) ?? 0;
@@ -130,6 +138,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
       balance,
       partPaid,
       down: person.status === "disconnected",
+      left: person.left_on,
     });
     const whatsapp = sent.get(`${person.id}:whatsapp`);
     rows.push({
@@ -140,6 +149,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
       userCode: person.user_code,
       planName: person.plan_name,
       status: person.status,
+      left: person.left_on,
       dueOn,
       days,
       promised,
@@ -147,7 +157,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
       partPaid,
       balance,
       hold,
-      cutsOff: person.disconnect_unpaid === 1 || person.promise_was_down === 1,
+      cutsOff: !person.left_on && (person.disconnect_unpaid === 1 || person.promise_was_down === 1),
       cutFailed: balance > 0 && !claims.has(person.id) ? failedCut(person, today) : "",
       whatsappAt: whatsapp && whatsapp.status !== "failed" ? whatsapp.at : "",
       whatsappStatus: whatsapp?.status ?? "",

@@ -5,7 +5,7 @@ import { billCycleLabel } from "@/lib/bill-cycle";
 import { formatDate, formatInr, isDate, todayISO } from "@/lib/format";
 import { listSubscribers, subscriberStatusCounts } from "@/lib/queries";
 import { Banner, LineId, StatusPill } from "@/components/ui";
-import { LINE_STATUSES } from "@/lib/line-status";
+import { LINE_STATUSES, LIST_STATUSES } from "@/lib/line-status";
 
 export const metadata = { title: "Subscribers" };
 
@@ -66,7 +66,7 @@ export default async function CustomersPage({
           <span>All subscribers</span>
           <b>{deskTotal}</b>
         </FilterLink>
-        {LINE_STATUSES.map((item) => (
+        {LIST_STATUSES.map((item) => (
           <FilterLink key={item.value} className={`stat${params.status === item.value ? " on" : ""}`} href={`/provider/subscriber?status=${item.value}`}>
             <span>{item.label}</span>
             <b>{counts[item.value]}</b>
@@ -84,7 +84,7 @@ export default async function CustomersPage({
           </select>
           <select name="status" defaultValue={params.status ?? ""}>
             <option value="">Any status</option>
-            {LINE_STATUSES.map((item) => (
+            {LIST_STATUSES.map((item) => (
               <option key={item.value} value={item.value}>
                 {item.label}
               </option>
@@ -153,7 +153,7 @@ export default async function CustomersPage({
                     </td>
                     <td className="num">{formatInr(person.price)}</td>
                     <td>
-                      <StatusPill status={person.status} renewDate={person.renew_date} />
+                      <StatusPill status={person.status} renewDate={person.renew_date} left={person.left_on} />
                     </td>
                     <td>
                       <Link href={`/provider/subscriber/${person.id}`}>Click here</Link>

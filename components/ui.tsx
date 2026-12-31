@@ -7,7 +7,8 @@ export function Banner({ error, notice }: { error?: string; notice?: string }) {
   return null;
 }
 
-export function StatusPill({ status, renewDate }: { status: string; renewDate: string }) {
+export function StatusPill({ status, renewDate, left = "" }: { status: string; renewDate: string; left?: string }) {
+  if (left) return <span className="pill">Left</span>;
   if (status === "suspended" || status === "disconnected" || status === "write_off") {
     return <span className="pill bad">{lineStatusLabel(status)}</span>;
   }

@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 21;
+const SCHEMA = 22;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -1484,6 +1484,11 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
     // The main plans before this one, and where the open bill starts when a new cycle moved its due date.
     ["plan_parts", "TEXT NOT NULL DEFAULT ''"],
     ["bill_from", "TEXT NOT NULL DEFAULT ''"],
+    // Somebody who closed their connection, and the status they had before. See lib/leaving.ts.
+    ["left_on", "TEXT NOT NULL DEFAULT ''"],
+    ["left_used", "TEXT NOT NULL DEFAULT ''"],
+    ["left_paid", "INTEGER NOT NULL DEFAULT 0"],
+    ["left_was", "TEXT NOT NULL DEFAULT ''"],
   ];
   for (const [name, definition] of adds) {
     if (!columns.has(name)) db.exec(`ALTER TABLE customers ADD COLUMN ${name} ${definition}`);

@@ -91,11 +91,11 @@ export default async function PayPage({
           <span className="pay-kicker">Amount due</span>
           <p className="pay-amount">{formatInr(payable)}</p>
           <p className="pay-sub">
-            {person.plan_name} · {formatSpeed(person.speed_mbps)} · {billCycleLabel(person.bill_cycle).toLowerCase()} · due {formatDate(person.renew_date)}
+            {person.plan_name} · {formatSpeed(person.speed_mbps)} · {billCycleLabel(person.bill_cycle).toLowerCase()} · {person.left_on ? `final bill, closed ${formatDate(person.left_on)}` : `due ${formatDate(person.renew_date)}`}
           </p>
           {bill.partPaid > 0 ? (
             <p className="pay-sub">
-              {bill.ahead > 0 ? `${formatInr(bill.partPaid)} paid in advance. This bill is ${formatInr(due)}, so ${formatInr(bill.ahead)} stays for later bills` : `${formatInr(bill.partPaid)} of ${formatInr(due)} already received`}
+              {bill.ahead > 0 ? `${formatInr(bill.partPaid)} paid in advance. This bill is ${formatInr(due)}, so ${formatInr(bill.ahead)} ${person.left_on ? "is more than the bill" : "stays for later bills"}` : `${formatInr(bill.partPaid)} of ${formatInr(due)} already received`}
             </p>
           ) : null}
           {off > 0 && promo ? (
@@ -109,7 +109,7 @@ export default async function PayPage({
         </header>
         <div className="pay-body">
           <p className="pay-note">
-            A confirmed payment moves the renewal to {formatDate(nextDate)}, and the receipt is issued then.
+            {person.left_on ? "This is your final bill. A confirmed payment settles it, and the receipt is issued then." : `A confirmed payment moves the renewal to ${formatDate(nextDate)}, and the receipt is issued then.`}
             {bill.lines.length > 1 ? ` This bill: ${bill.lines.map((line) => `${line.description} ${formatInr(line.amount)}`).join("; ")}.` : ""}
             {billTaxNote(bill.tax)}
           </p>
@@ -127,7 +127,7 @@ export default async function PayPage({
               <h2>UPI payment sent</h2>
               <p className="pay-note">
                 {formatInr(waiting.amount)} with UPI reference {waiting.utr} was sent on {formatStamp(waiting.created_at)}. {session.brandName} checks
-                that the money arrived, then confirms it. The renewal moves and the receipt appears after that.
+                that the money arrived, then confirms it. {person.left_on ? "The receipt appears after that." : "The renewal moves and the receipt appears after that."}
               </p>
             </section>
           ) : null}
@@ -182,7 +182,7 @@ export default async function PayPage({
           {bill.covered ? (
             <section className="pay-way">
               <h2>Nothing left to pay</h2>
-              <p className="pay-note">Your payments cover this bill. {person.status === "active" ? `It renews by itself on ${formatDate(person.renew_date)}.` : `${session.brandName} will close it and move the renewal.`}</p>
+              <p className="pay-note">Your payments cover this bill. {person.left_on ? "" : person.status === "active" ? `It renews by itself on ${formatDate(person.renew_date)}.` : `${session.brandName} will close it and move the renewal.`}</p>
             </section>
           ) : (
           <section className="pay-way">
@@ -190,7 +190,7 @@ export default async function PayPage({
             <p className="pay-note">
               Pay {formatInr(balance)} at the {session.brandName} office or to the collection agent
               {session.supportPhone ? `, or call ${session.supportPhone}` : ""}. Give your connection ID, {connectionId(person.id)}. The provider records it on your
-              line, and the renewal moves then.
+              line{person.left_on ? "" : ", and the renewal moves then"}.
             </p>
           </section>
           )}

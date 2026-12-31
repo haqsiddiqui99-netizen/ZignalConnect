@@ -21,9 +21,16 @@ export function SubscriberSheet({ person, showArea }: { person: Subscriber; show
     <article className="card account-sheet">
       <div className="sheet-head">
         <h2>Account</h2>
-        <Link className="btn" href={`/provider/subscriber/${person.id}?edit=1`}>
-          Edit
-        </Link>
+        <div className="demo-row">
+          {person.left_on || person.status === "write_off" ? null : (
+            <Link className="btn" href={`/provider/subscriber/${person.id}?leave=1`}>
+              Mark as left
+            </Link>
+          )}
+          <Link className="btn" href={`/provider/subscriber/${person.id}?edit=1`}>
+            Edit
+          </Link>
+        </div>
       </div>
       <dl className="fact-grid">
         <Fact label="Name" value={person.name} />
@@ -41,7 +48,7 @@ export function SubscriberSheet({ person, showArea }: { person: Subscriber; show
         <Fact label="State" value={person.state} />
         <Fact label="Country" value={person.country} />
         <Fact label="Internet plan" value={person.plan_name} />
-        <Fact label="Line status" value={lineStatusLabel(person.status)} />
+        <Fact label="Line status" value={person.left_on ? `Left on ${formatDate(person.left_on)}` : lineStatusLabel(person.status)} />
         <Fact label="Bill cycle" value={billCycleLabel(person.bill_cycle)} />
         <Fact label="Installation date" value={formatDate(person.installation_date)} />
         <Fact label="Renewal date" value={formatDate(person.renew_date)} />

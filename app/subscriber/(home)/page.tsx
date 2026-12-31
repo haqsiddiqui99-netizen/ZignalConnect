@@ -94,7 +94,12 @@ export default async function PortalHome({
   const reminders = listReminders(person.id);
   const offers = listCustomerOffers(person.id);
   const bill = openBill(person);
-  const live = person.status === "active" && lineStuck(person)
+  const live = person.left_on
+    ? {
+        title: "Your connection is closed",
+        body: `It was closed on ${formatDate(person.left_on)}. ${bill.balance > 0 ? `Your final bill is ${formatInr(bill.balance)}.` : "Nothing is left to pay."} To have it again, contact ${session.brandName}.`,
+      }
+    : person.status === "active" && lineStuck(person)
     ? { title: "Your line is not on yet", body: `Your account is active, but the network has not turned your line on. It is tried again every hour. If it stays off, contact ${session.brandName}.` }
     : bill.covered && person.status !== "write_off"
       ? { title: "Payment received", body: `Your payments cover this bill. ${person.status === "active" ? `It renews by itself on ${formatDate(person.renew_date)}.` : `${session.brandName} will close it and move the renewal.`}` }
@@ -117,7 +122,7 @@ export default async function PortalHome({
             {formatSpeed(person.speed_mbps)} · {person.data_cap}
           </p>
           <div style={{ marginTop: 12 }}>
-            <StatusPill status={person.status} renewDate={person.renew_date} />
+            <StatusPill status={person.status} renewDate={person.renew_date} left={person.left_on} />
           </div>
         </div>
         <div>
@@ -128,13 +133,15 @@ export default async function PortalHome({
             </p>
           ) : null}
           <p>
-            {billCycleLabel(person.bill_cycle).toLowerCase()} · renews {formatDate(person.renew_date)}
+            {billCycleLabel(person.bill_cycle).toLowerCase()} · {person.left_on ? `closed ${formatDate(person.left_on)}` : `renews ${formatDate(person.renew_date)}`}
             {isDate(person.promise_on) && person.promise_on >= todayISO() ? ` · promise ${formatDate(person.promise_on)}` : ""}
           </p>
           <div style={{ marginTop: 14 }}>
-            <Link className="btn light" href="/subscriber/pay">
-              Pay renewal
-            </Link>
+            {person.left_on && bill.balance <= 0 ? null : (
+              <Link className="btn light" href="/subscriber/pay">
+                {person.left_on ? "Pay final bill" : "Pay renewal"}
+              </Link>
+            )}
           </div>
         </div>
       </section>
@@ -220,6 +227,7 @@ export default async function PortalHome({
             <dt>Internet plan</dt>
             <dd>{person.plan_description}</dd>
           </dl>
+          {person.left_on ? null : (
           <form action={setOfferOptOut} className="demo-row" style={{ marginTop: 14, alignItems: "center" }}>
             <input type="hidden" name="off" value={person.offers_opt_out ? "0" : "1"} />
             <span className="fine">
@@ -231,6 +239,7 @@ export default async function PortalHome({
               {person.offers_opt_out ? "Turn offers on" : "Stop offers"}
             </SubmitButton>
           </form>
+          )}
         </article>
       </section>
       <section className="split">

@@ -145,7 +145,7 @@ export function paymentDoubts(providerId: number, person: Person, pay: FilePayme
   const extra = own && own.amount === pay.amount ? -claimCheck(person, own).gap : pay.amount - bill.balance;
   if (extra > 0) {
     const start = extra < pay.amount ? `The amount due is ${formatInr(pay.amount - extra)}. ${formatInr(extra)} is extra` : `Nothing is due now, so all of ${formatInr(pay.amount)} is extra`;
-    doubt(`${start} and would be kept for later bills.`, "extra", extra);
+    doubt(`${start} and ${person.left_on ? "the subscriber has left" : "would be kept for later bills"}.`, "extra", extra);
   }
   return { reasons, token: keys.join(":") };
 }
@@ -240,7 +240,7 @@ export function importPaymentRows(providerId: number, by: string, rows: SheetRow
         result.confirmed += 1;
         note(row, `Matched the UPI payment ${person.name} reported, so that one was confirmed.`, "change");
       }
-      if (saved.kind === "full" && person.status !== "active") result.turnedOn.push(person.id);
+      if (saved.kind === "full" && person.status !== "active" && !person.left_on) result.turnedOn.push(person.id);
       result.imported += 1;
     }
     run("UPDATE import_batches SET imported = ?, skipped = ? WHERE id = ?", result.imported, result.skipped, result.batchId);

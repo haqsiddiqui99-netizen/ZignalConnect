@@ -426,6 +426,10 @@ export type BillPerson = {
   bill_from?: string;
   /** The main plans before this one, as JSON. See `PlanPart`. */
   plan_parts?: string;
+  /** The day somebody closed their connection. Their open bill is the final one, up to `left_used`, until `left_paid`. */
+  left_on?: string;
+  left_used?: string;
+  left_paid?: number;
 };
 
 /** A main plan that was in use up to `to`, with its price for one `cycle`. */
@@ -506,25 +510,26 @@ function periodName(name: string, cycle: string, periods: number) {
   return periods > 1 ? `${name} (${periods} × ${billCycleLabel(cycle).toLowerCase()})` : name;
 }
 
-/** The main plan on the open bill. A plan changed during the bill has a line for each plan, for the days it was in use. */
-export function mainPlanLines(person: BillPerson, name = person.plan_name): (ExtraPlanBill & { period: Period })[] {
+/** The main plan on the open bill. A plan changed during the bill has a line for each plan, for the days it was in use. `until` stops it early. */
+export function mainPlanLines(person: BillPerson, name = person.plan_name, until = ""): (ExtraPlanBill & { period: Period })[] {
   const period = openPeriod(person);
   const { cycle, day } = billClock(person);
   const now = { planId: person.plan_id ?? 0, name, amount: mainPlanAmount(person), cycle, taxIncluded: person.plan_tax_included !== 0, taxPercent: person.plan_tax_percent };
   const used: { plan: Omit<PlanPart, "to">; from: string; to: string }[] = [];
+  const stop = until && until < period.to ? until : period.to;
   let at = period.from;
   for (const part of period.from ? readPlanParts(person.plan_parts) : []) {
-    if (part.to <= at || at >= period.to) continue;
-    const to = part.to < period.to ? part.to : period.to;
+    if (part.to <= at || at >= stop) continue;
+    const to = part.to < stop ? part.to : stop;
     used.push({ plan: part, from: at, to });
     at = to;
   }
-  if (at < period.to || used.length === 0) used.push({ plan: now, from: at, to: period.to });
+  if (at < stop || used.length === 0) used.push({ plan: now, from: at, to: stop });
   // A bill of one normal cycle is shared out by its own days, so the lines of one price add up to that price.
   const normal = !period.from || openPeriod({ ...person, bill_from: "" }).from === period.from;
   const share = ({ plan, from, to }: (typeof used)[number]) => {
-    if (normal && plan.cycle === cycle) return used.length === 1 ? 1 : daySpan(from, to) / daySpan(period.from, period.to);
-    return cyclesBetween(from, to, plan.cycle, day, to === period.to);
+    if (normal && plan.cycle === cycle) return used.length === 1 && stop === period.to ? 1 : daySpan(from, to) / daySpan(period.from, period.to);
+    return cyclesBetween(from, to, plan.cycle, day, !until && to === period.to);
   };
   return used.map((item) => ({
     planId: item.plan.planId,
@@ -536,13 +541,67 @@ export function mainPlanLines(person: BillPerson, name = person.plan_name): (Ext
   }));
 }
 
+/** How many periods of a line are used up to `end`. One period ends on `renews`, and `from` is its first day. */
+function usedPeriods({ from, to: renews }: Period, end: string, cycle: string, day = 0) {
+  if (!from) return 1;
+  if (end <= from) return 0;
+  return end < renews ? daySpan(from, end) / daySpan(from, renews) : 1 + cyclesBetween(renews, end, cycle, day);
+}
+
+/** The main plan on a final bill: the open bill, cut short or carried on to the last day the internet was used. */
+function finalPlanLines(person: BillPerson, name: string | undefined, end: string) {
+  const { from, to } = openPeriod(person);
+  if (!from) return mainPlanLines(person, name);
+  if (end <= from) return [];
+  if (end <= to) return mainPlanLines(person, name, end);
+  return [...mainPlanLines(person, name), ...mainPlanLines({ ...person, renew_date: end, bill_from: to }, name, end)];
+}
+
+/**
+ * The final bill of somebody who left. Everything regular is charged for the days it was used, and one-time items in full.
+ * Once it is paid only a one-time item added later, such as a router that was not returned, can still be owed.
+ */
+function finalParts(person: BillPerson, charges: Parameters<typeof subscriberBill>[0]["charges"], extra: Parameters<typeof invoiceFor>[2], end: string) {
+  const paid = Boolean(person.left_paid);
+  const { cycle, day } = billClock(person);
+  const none = { ...mainPlanLines(person, extra?.planLine)[0], planAmount: 0 };
+  const main = person.plan_frequency === "once" ? mainPlanLines(person, extra?.planLine) : paid ? [] : finalPlanLines(person, extra?.planLine, end);
+  const own = (line: OwnLine) => {
+    const period = linePeriod(person, line, 1);
+    const periods = paid ? 0 : line.bill_cycle ? usedPeriods(period, end, line.bill_cycle, lineDay(person, line)) : usedPeriods(period, end, cycle, day);
+    return { periods, period: { from: period.from, to: end } };
+  };
+  const share = paid ? 0 : usedPeriods(openPeriod(person), end, cycle, day);
+  return {
+    main: main.length > 0 ? main : [none],
+    extraPlans: (extra?.extraPlans ?? []).map((plan) => {
+      const { periods, period } = own(plan);
+      return { planId: plan.plan_id, planLine: plan.plan_name, planAmount: Math.round(extraPlanAmount(plan) * periods), planTaxIncluded: plan.tax_included !== 0, planTaxPercent: plan.tax_percent, period };
+    }),
+    charges: charges.map((charge) => {
+      if (charge.frequency === "once") return { ...charge, activated_on: charge.activated_on || person.installation_date };
+      const { periods, period } = own(charge);
+      return { ...charge, amount: Math.round(charge.amount * periods), period };
+    }),
+    // A fixed amount off every bill is for a whole period, so it is shared out in the same way.
+    discounts: (extra?.discounts ?? []).map((discount) =>
+      discount.mode === "percent" || discount.frequency === "once" ? discount : { ...discount, value: Math.round(discount.value * share) },
+    ),
+  };
+}
+
 export function invoiceFor(
   person: BillPerson,
   charges: Parameters<typeof subscriberBill>[0]["charges"],
   extra?: { planLine?: string; discounts?: BillDiscount[]; extraPlans?: StoredExtraPlan[] },
 ) {
-  const [main, ...rest] = mainPlanLines(person, extra?.planLine);
   const billed = person.plan_frequency === "once" && person.plan_billed;
+  const taxes = { invoiceTaxIncluded: person.invoice_tax_included !== 0, invoiceTaxPercent: person.invoice_tax_percent, gst: showsGst(person.isp_gstin) };
+  if (person.left_on) {
+    const { main: [first, ...others], ...final } = finalParts(person, charges, extra, person.left_used || person.left_on);
+    return subscriberBill({ ...first, ...final, planAmount: billed ? 0 : first.planAmount, extraPlans: [...others, ...final.extraPlans], ...taxes });
+  }
+  const [main, ...rest] = mainPlanLines(person, extra?.planLine);
   const extraPlans = (extra?.extraPlans ?? []).flatMap((plan) => {
       const periods = linePeriods(person, plan);
       if (periods === 0) return [];
@@ -571,9 +630,7 @@ export function invoiceFor(
       };
     }),
     discounts: extra?.discounts,
-    invoiceTaxIncluded: person.invoice_tax_included !== 0,
-    invoiceTaxPercent: person.invoice_tax_percent,
-    gst: showsGst(person.isp_gstin),
+    ...taxes,
   });
 }
 

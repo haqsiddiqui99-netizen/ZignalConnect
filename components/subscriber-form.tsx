@@ -1,7 +1,7 @@
 import { createSubscriber, updateSubscriber } from "@/lib/actions";
 import { renewalAfterInstallation } from "@/lib/bill-cycle";
 import { LINE_STATUSES } from "@/lib/line-status";
-import { todayISO } from "@/lib/format";
+import { formatDate, todayISO } from "@/lib/format";
 import { ACCOUNT_CATEGORIES, subscriberCredit, type Plan, type Subscriber } from "@/lib/queries";
 import { AccountSchedule } from "@/components/account-schedule";
 import { ServiceAddressFields } from "@/components/service-address";
@@ -181,7 +181,15 @@ export function SubscriberForm({
             <p>{subscriber ? "The plan on this account, and whether the line is up." : "Pick from the catalogue, or type a custom plan on this account."}</p>
           </div>
         </div>
-        {subscriber ? (
+        {subscriber?.left_on ? (
+          <>
+            <p className="fine">
+              {subscriber.plan_name}. They left on {formatDate(subscriber.left_on)}, so the plan, the dates and the line status stay as they are.
+            </p>
+            <input type="hidden" name="plan_id" value={subscriber.plan_id} />
+            <input type="hidden" name="status" value={subscriber.status} />
+          </>
+        ) : subscriber ? (
           <div className="row-2">
             <label className="field">
               <span>

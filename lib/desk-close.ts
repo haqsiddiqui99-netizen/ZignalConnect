@@ -1,5 +1,7 @@
+import { openBill } from "@/lib/balance";
 import { many, one, run } from "@/lib/db";
 import { addDays, formatDate, nowClock, todayISO } from "@/lib/format";
+import { CURRENT, subscriberSelect, type Subscriber } from "@/lib/queries";
 
 export type OpenPayment = {
   id: number;
@@ -40,7 +42,7 @@ export function openPayments(providerId: number, asOf: string): OpenPayment[] {
      FROM customers c
      JOIN users u ON u.id = c.user_id
      JOIN plans p ON p.id = c.plan_id
-     WHERE u.provider_id = ? AND c.status != 'write_off'
+     WHERE u.provider_id = ? AND ${CURRENT}
      ORDER BY u.name`,
     providerId,
   );
@@ -50,7 +52,7 @@ export function openPayments(providerId: number, asOf: string): OpenPayment[] {
        FROM customer_charges ch
        JOIN customers c ON c.id = ch.customer_id
        JOIN users u ON u.id = c.user_id
-       WHERE u.provider_id = ? AND c.status != 'write_off'
+       WHERE u.provider_id = ? AND ${CURRENT}
          AND ch.frequency = 'once' AND ch.billed = 0 AND ch.amount > 0`,
       providerId,
     ).map((row) => row.id),
@@ -70,6 +72,9 @@ export function openPayments(providerId: number, asOf: string): OpenPayment[] {
           : "No renewal date is set"
         : "A one-time charge is still open";
     open.push({ id: person.id, name: person.name || "Subscriber", detail });
+  }
+  for (const person of many<Subscriber>(`${subscriberSelect} WHERE u.provider_id = ? AND c.left_on <> '' AND c.status <> 'write_off'`, providerId)) {
+    if (openBill(person).balance > 0) open.push({ id: person.id, name: person.name || "Subscriber", detail: `Left on ${formatDate(person.left_on)}, and the final bill is not paid` });
   }
   return open;
 }

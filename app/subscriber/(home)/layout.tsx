@@ -73,8 +73,8 @@ export default async function PortalLayout({ children }: { children: React.React
             },
             {
               question: "When is my renewal?",
-              text: `Your next renewal is ${formatDate(person.renew_date)}.`,
-              facts: [
+              text: person.left_on ? `Your connection was closed on ${formatDate(person.left_on)}, so there is no renewal.` : `Your next renewal is ${formatDate(person.renew_date)}.`,
+              facts: person.left_on ? undefined : [
                 { label: "Renewal", value: formatDate(person.renew_date) },
                 { label: "Timing", value: dueLabel(person.renew_date) },
                 { label: "Billing", value: billCycleLabel(person.bill_cycle) },
