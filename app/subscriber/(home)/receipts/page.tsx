@@ -36,7 +36,7 @@ export default async function HistoryPage() {
                   <th>When</th>
                   <th>Reference</th>
                   <th>Method</th>
-                  <th>Covers until</th>
+                  <th>Period</th>
                   <th className="num">Amount</th>
                 </tr>
               </thead>
@@ -52,7 +52,9 @@ export default async function HistoryPage() {
                       </div>
                     </td>
                     <td>{payment.method}</td>
-                    <td>{formatDate(payment.period_end)}</td>
+                    <td>
+                      {formatDate(payment.billed_from || payment.period_start)} to {formatDate(payment.billed_to || payment.period_end)}
+                    </td>
                     <td className="num">{formatInr(payment.amount)}</td>
                   </tr>
                 ))}

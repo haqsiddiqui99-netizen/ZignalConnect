@@ -18,7 +18,7 @@ export async function GET() {
   }
   const payments = listPayments({ providerId: session.providerId });
   const lines = [
-    ["paid_at", "subscriber", "method", "reference", "amount", "kind", "period_end", "note"].join(","),
+    ["paid_at", "subscriber", "method", "reference", "amount", "kind", "period_end", "billed_from", "billed_to", "note"].join(","),
     ...payments.map((payment) =>
       [
         payment.paid_at,
@@ -28,6 +28,8 @@ export async function GET() {
         payment.amount,
         payment.kind,
         payment.period_end,
+        payment.billed_from,
+        payment.billed_to,
         payment.note,
       ]
         .map(cell)

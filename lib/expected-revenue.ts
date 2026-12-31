@@ -1,6 +1,6 @@
 import { billCycleOf, renewalAfterBill } from "@/lib/bill-cycle";
 import { billParts } from "@/lib/bill-parts";
-import { invoiceFor } from "@/lib/charges";
+import { invoiceFor, lineDay } from "@/lib/charges";
 import { many } from "@/lib/db";
 import { isDate, monthBounds, todayISO } from "@/lib/format";
 import { offDays, renewalAfterPayment } from "@/lib/off-days";
@@ -18,10 +18,13 @@ function dueOn(account: Account) {
 function afterPaying(account: Account, usedDiscounts: number[], today: string): Account {
   const { person } = account;
   const off = offDays(person, today);
-  const move = <T extends { renews_on: string; bill_cycle: string }>(line: T): T =>
-    line.bill_cycle ? { ...line, renews_on: renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, off) } : line;
+  const move = <T extends { renews_on: string; bill_cycle: string; bill_day: number }>(line: T): T => {
+    if (!line.bill_cycle) return line;
+    const day = lineDay(person, line) ?? 0;
+    return { ...line, renews_on: renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, off, day), bill_day: off > 0 ? 0 : day };
+  };
   return {
-    person: { ...person, plan_billed: 1, renew_date: renewalAfterPayment(person, today), off_days: 0 },
+    person: { ...person, plan_billed: 1, renew_date: renewalAfterPayment(person, today), off_days: 0, bill_day: off > 0 ? 0 : person.bill_day },
     charges: account.charges.map((charge) => (charge.frequency === "once" ? { ...charge, billed: 1 } : move(charge))),
     discounts: account.discounts.map((discount) => (usedDiscounts.includes(discount.id) ? { ...discount, billed: 1 } : discount)),
     extraPlans: account.extraPlans.map(move),

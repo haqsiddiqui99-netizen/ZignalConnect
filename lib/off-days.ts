@@ -7,7 +7,7 @@ import { daysUntil, isDate, todayISO } from "@/lib/format";
  * Days the line was off after the due date were not used, so they are not billed: the next due date moves on by them.
  * `off_since` is the day the line went off, and `off_days` holds the days from earlier times it was off on the same bill.
  */
-type OffPerson = { status: string; renew_date: string; off_since: string; off_days: number };
+type OffPerson = { status: string; renew_date: string; off_since: string; off_days: number; bill_day?: number };
 
 const daysBetween = (from: string, to: string) => Math.max(0, daysUntil(to) - daysUntil(from));
 
@@ -21,7 +21,7 @@ export function offDays(person: OffPerson, today = todayISO()) {
 
 /** The due date once the open bill is paid in full. `today` is the day the line is on again, not the day on a bank list. */
 export function renewalAfterPayment(person: OffPerson & { bill_cycle: string }, today = todayISO()) {
-  return nextDue(isDate(person.renew_date) ? person.renew_date : today, person.bill_cycle, offDays(person, today));
+  return nextDue(isDate(person.renew_date) ? person.renew_date : today, person.bill_cycle, offDays(person, today), person.bill_day);
 }
 
 /** Call this after the status of a line is saved. It starts the count when the line went off, and keeps the days when it is on again. */

@@ -1,4 +1,4 @@
-import { applyPayment, closeBill, openBill } from "@/lib/balance";
+import { applyPayment, closeBill, keepPeriod, openBill } from "@/lib/balance";
 import type { SheetRow } from "@/lib/catalogue-book";
 import { normalizeDate, wholeUnits } from "@/lib/csv";
 import { getDb, many, one, run } from "@/lib/db";
@@ -178,6 +178,7 @@ function savePayment(providerId: number, person: Person, pay: FilePayment, by: s
   );
   const paymentId = Number(saved.lastInsertRowid);
   if (full) closeBill(person, todayISO(), periodEnd, paymentId, advance);
+  else keepPeriod(paymentId, person);
   // The desk recorded this reference after seeing that the details differ, so the report from the subscriber is settled too.
   if (claim) run("UPDATE upi_claims SET status = 'confirmed', decided_at = ?, decided_by = ?, payment_id = ? WHERE id = ?", nowStamp(), by, paymentId, claim.id);
   return { paymentId, kind, confirmed: false };

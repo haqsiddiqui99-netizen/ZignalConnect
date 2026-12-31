@@ -7,6 +7,7 @@ export function PlanTerm({
   frequency,
   activated,
   renewal = "",
+  billDay,
   bill,
   amount,
   children,
@@ -15,6 +16,8 @@ export function PlanTerm({
   activated: string;
   /** The renewal date now, when editing a plan. */
   renewal?: string;
+  /** The real bill day behind that date. */
+  billDay?: number;
   /** The account's bill, for an extra plan. */
   bill?: BillClock;
   amount: ReactNode;
@@ -22,7 +25,7 @@ export function PlanTerm({
 }) {
   const [cycle, setCycle] = useState(frequency || "monthly");
   const [installed, setInstalled] = useState(activated);
-  const renews = installed ? renewalAfterEdit({ activated, cycle: frequency, renews: renewal }, installed, cycle, bill) : "";
+  const renews = installed ? renewalAfterEdit({ activated, cycle: frequency, renews: renewal, day: billDay }, installed, cycle, bill) : "";
   const advance = billCycleAdvance(cycle);
   const kept = renewal !== "" && installed === activated && cycle === frequency;
   const hint = kept

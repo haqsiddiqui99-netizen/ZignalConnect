@@ -51,11 +51,12 @@ export function addDays(iso: string, days: number) {
   return formatISO(date);
 }
 
-export function addMonths(iso: string, months: number) {
+/** `day` is the day of the month to aim for, when a short month cut the date in `iso`: 28 February goes on to 31 March. */
+export function addMonths(iso: string, months: number, day = 0) {
   const [y, m, d] = iso.split("-").map(Number);
   const date = new Date(y, m - 1 + months, 1);
   const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-  date.setDate(Math.min(d, last));
+  date.setDate(Math.min(Math.max(d, day), last));
   return formatISO(date);
 }
 

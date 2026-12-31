@@ -78,18 +78,30 @@ export function incompleteCycleCharge(activated: string, renews: string, today: 
   return { incomplete, cycleDays: Math.max(0, cycleDays), usedDays, full, prorate };
 }
 
-/** The date `count` periods after `start`. Counting from one start keeps month ends from drifting. A negative count goes back. */
-function cyclesFrom(start: string, cycle: string, count: number) {
-  const item = billCycleOf(cycle);
-  return item.days > 0 ? addDays(start, item.days * count) : addMonths(start, item.months * count);
+const dayOf = (iso: string) => (isDate(iso) ? Number(iso.slice(8)) : 0);
+
+/**
+ * The real bill day behind a due date. On the last day of a month it can be a later day that the month does not have,
+ * so the first of `starts` (dates the line was counted from) with such a day gives it. The database keeps it as `bill_day`.
+ */
+export function billDay(due: string, ...starts: string[]) {
+  const day = dayOf(due);
+  if (day === 0 || dayOf(addDays(due, 1)) !== 1) return day;
+  return starts.map(dayOf).find((start) => start >= day) ?? day;
 }
 
-/** The bill a line is charged on: its due date, and how often the main plan is billed. */
-export type BillClock = { renews: string; cycle: string };
+/** The date `count` periods after `start`, on `day` when the month has it. A negative count goes back. */
+function cyclesFrom(start: string, cycle: string, count: number, day = 0) {
+  const item = billCycleOf(cycle);
+  return item.days > 0 ? addDays(start, item.days * count) : addMonths(start, item.months * count, day);
+}
+
+/** The bill a line is charged on: its due date, how often the main plan is billed, and the real bill day. */
+export type BillClock = { renews: string; cycle: string; day?: number };
 
 /** The bill before this one. */
 export function renewalBefore(bill: BillClock) {
-  return cyclesFrom(bill.renews, bill.cycle, -1);
+  return cyclesFrom(bill.renews, bill.cycle, -1, bill.day);
 }
 
 /**
@@ -106,12 +118,12 @@ export function firstRenewal(activated: string, cycle: string, bill: BillClock) 
 }
 
 /** How many periods of a line fall on this bill: none before its renewal date, and three for a monthly line on a quarterly bill. */
-export function periodsOnBill(renews: string, cycle: string, bill: BillClock) {
+export function periodsOnBill(renews: string, cycle: string, bill: BillClock, day = 0) {
   if (!isDate(renews) || !isDate(bill.renews)) return 1;
   const last = renewalBefore(bill);
   let periods = 0;
   for (let count = 0; count < 5000; count += 1) {
-    const date = cyclesFrom(renews, cycle, count);
+    const date = count === 0 ? renews : cyclesFrom(renews, cycle, count, day);
     if (date > bill.renews) break;
     if (date > last) periods += 1;
   }
@@ -119,17 +131,26 @@ export function periodsOnBill(renews: string, cycle: string, bill: BillClock) {
 }
 
 /** Where a line's renewal goes once this bill is paid. Days the line was off move it on, as they do for the main plan. */
-export function renewalAfterBill(renews: string, cycle: string, billDate: string, offDays = 0) {
+export function renewalAfterBill(renews: string, cycle: string, billDate: string, offDays = 0, day = 0) {
   if (!isDate(renews) || renews > billDate) return renews;
   let count = 1;
-  while (cyclesFrom(renews, cycle, count) <= billDate && count < 5000) count += 1;
-  return cyclesFrom(addDays(renews, offDays), cycle, count);
+  while (cyclesFrom(renews, cycle, count, day) <= billDate && count < 5000) count += 1;
+  return cyclesFrom(addDays(renews, offDays), cycle, count, offDays > 0 ? 0 : day);
 }
 
 /** The first day of the period that ends on the renewal date. */
-export function periodStart(activated: string, renews: string, cycle: string) {
-  const start = cyclesFrom(renews, cycle, -1);
+export function periodStart(activated: string, renews: string, cycle: string, day = 0) {
+  const start = cyclesFrom(renews, cycle, -1, day);
   return start > activated ? start : activated;
+}
+
+/** The days a line on a bill pays for: `periods` of them, the first ending on `renews`. A bill is for the time before its due date. */
+export function billedPeriod(activated: string, renews: string, cycle: string, day = 0, periods = 1) {
+  if (!isDate(renews)) return { from: "", to: "" };
+  return {
+    from: periodStart(isDate(activated) && activated < renews ? activated : "", renews, cycle, day),
+    to: periods > 1 ? cyclesFrom(renews, cycle, periods - 1, day) : renews,
+  };
 }
 
 /**
@@ -146,18 +167,18 @@ export function renewalAfterInstallation(installation: string, cycle: string, to
  * Editing a plan keeps its renewal date, which payments have moved on, unless the activation date or the cycle changes.
  * `bill` is given for an extra plan or a charge, which is billed along with the main plan.
  */
-export function renewalAfterEdit(current: { activated: string; cycle: string; renews: string }, activated: string, cycle: string, bill?: BillClock) {
+export function renewalAfterEdit(current: { activated: string; cycle: string; renews: string; day?: number }, activated: string, cycle: string, bill?: BillClock) {
   const same = isDate(current.renews) && current.activated === activated;
   if (same && current.cycle === cycle) return current.renews;
   if (bill) return firstRenewal(activated, cycle, bill);
   // A new cycle on the main plan starts after the time already billed on the old one.
-  if (same) return firstRenewal(activated, cycle, { renews: current.renews, cycle: current.cycle });
+  if (same) return firstRenewal(activated, cycle, { renews: current.renews, cycle: current.cycle, day: current.day });
   return renewalAfterInstallation(activated, cycle);
 }
 
-/** The due date after `renews`. A bill paid late keeps its day. Days the line was off are not billed, so they move it on. */
-export function nextDue(renews: string, cycle: string, offDays = 0) {
-  return cyclesFrom(addDays(renews, offDays), cycle, 1);
+/** The due date after `renews`. A bill paid late keeps its `day`. Days the line was off are not billed, so they move it on. */
+export function nextDue(renews: string, cycle: string, offDays = 0, day = 0) {
+  return cyclesFrom(addDays(renews, offDays), cycle, 1, offDays > 0 ? 0 : day);
 }
 
 export function billCycleFromImport(value: string): BillCycle | "invalid" {

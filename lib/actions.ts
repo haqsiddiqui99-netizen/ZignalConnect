@@ -52,6 +52,7 @@ import { LINE_NAME, LINE_NAME_RULE, lineBox, readCert, testLogin, type LineBox }
 import {
   billCycleFromImport,
   cycleAmount,
+  billDay,
   firstRenewal,
   isBillCycle,
   remindersFromImport,
@@ -72,7 +73,7 @@ import { postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/rene
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { billClock, blankChargeAmount, extraPlanSettlement, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { backUpNow } from "@/lib/backup";
-import { applyPayment, cancelPayment, closeBill, correctedAdvance, openBill, withReceived } from "@/lib/balance";
+import { applyPayment, cancelPayment, closeBill, correctedAdvance, keepPeriod, openBill, withReceived } from "@/lib/balance";
 import { doublePayment } from "@/lib/double-payment";
 import { closeCovered } from "@/lib/advance";
 import { claimCheck, settleClaim } from "@/lib/upi-claim";
@@ -598,7 +599,7 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
     billCycle: planLines.cycle as BillCycle,
     renewDate: renewalAfterInstallation(parsed.value.installationDate, planLines.cycle),
   };
-  const lineRenewal = (cycle: string) => (cycle ? firstRenewal(input.installationDate, cycle, { renews: input.renewDate, cycle: input.billCycle }) : "");
+  const lineRenewal = (cycle: string) => (cycle ? firstRenewal(input.installationDate, cycle, { renews: input.renewDate, cycle: input.billCycle, day: billDay(input.renewDate, input.installationDate) }) : "");
   for (const plan of planLines.plans) {
     if (!plan.planId) continue;
     if (!one("SELECT id FROM plans WHERE id = ? AND provider_id = ?", plan.planId, session.providerId)) {
@@ -1035,6 +1036,8 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
     paymentId = Number(inserted.lastInsertRowid);
     if (kind === "full") {
       closeBill(current, today, periodEnd, paymentId, advance);
+    } else {
+      keepPeriod(paymentId, current);
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -1094,7 +1097,7 @@ function billingTiming(value: string) {
   return null;
 }
 
-function readServiceDates(formData: FormData, cycle = "", current = { activated: "", cycle: "", renews: "" }, bill?: BillClock) {
+function readServiceDates(formData: FormData, cycle = "", current: { activated: string; cycle: string; renews: string; day?: number } = { activated: "", cycle: "", renews: "" }, bill?: BillClock) {
   const activated = readText(formData, "activated_on");
   if (!isDate(activated)) return { ok: false as const, error: "Enter the activation date." };
   const renews = isBillCycle(cycle) ? renewalAfterEdit(current, activated, cycle, bill) : "";
@@ -1114,6 +1117,7 @@ export async function saveSubscriberPlan(formData: FormData) {
     activated: current.installation_date,
     cycle: current.plan_cycle || current.bill_cycle,
     renews: current.renew_date,
+    day: current.bill_day,
   });
   if (!Number.isInteger(amount) || amount <= 0) billingGo(current.id, { line: "plan", error: "Enter the plan amount in whole rupees." });
   if (!tax.ok) billingGo(current.id, { line: "plan", error: "Tax is a percent such as 18, or included." });
@@ -2398,6 +2402,7 @@ export async function importCustomers(formData: FormData) {
     billCycle: string;
     installation: string;
     renewal: string;
+    billDay: number;
   };
 
   function findOnDesk(userId: string): DeskCustomer | null {
@@ -2405,12 +2410,13 @@ export async function importCustomers(formData: FormData) {
       email: string;
       customer_id: number;
       plan_id: number;
+      bill_day: number;
       plan_cycle: string | null;
       bill_cycle: string | null;
       installation_date: string | null;
       renew_date: string | null;
     }>(
-      `SELECT lower(u.email) AS email, c.id AS customer_id, c.plan_id, c.plan_cycle, c.bill_cycle, c.installation_date, c.renew_date
+      `SELECT lower(u.email) AS email, c.id AS customer_id, c.plan_id, c.plan_cycle, c.bill_cycle, c.installation_date, c.renew_date, c.bill_day
        FROM customers c
        JOIN users u ON u.id = c.user_id
        WHERE u.provider_id = ? AND u.role = 'customer' AND lower(c.user_code) = ?`,
@@ -2426,6 +2432,7 @@ export async function importCustomers(formData: FormData) {
       billCycle: row.bill_cycle || "monthly",
       installation: row.installation_date || today,
       renewal: row.renew_date || "",
+      billDay: row.bill_day,
     };
   }
 
@@ -2548,7 +2555,7 @@ export async function importCustomers(formData: FormData) {
           const start = activation || (accountInstalled !== "invalid" ? accountInstalled : "") || existing?.installation || today;
           // The account's renewal date belongs to its main plan. An extra plan on another cycle has its own.
           const first = preparedPlans[0];
-          const bill = existing ? { renews: existing.renewal, cycle: existing.planCycle } : first && { renews: first.renewal, cycle: first.cycle };
+          const bill = existing ? { renews: existing.renewal, cycle: existing.planCycle, day: existing.billDay } : first && { renews: first.renewal, cycle: first.cycle, day: billDay(first.renewal, first.activation) };
           const shared = !bill || bill.cycle === cycle ? (accountRenewal !== "invalid" ? accountRenewal : "") : "";
           const typedRenewal = renewal || shared;
           preparedPlans.push({

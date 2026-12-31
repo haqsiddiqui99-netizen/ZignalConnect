@@ -1,4 +1,4 @@
-import { applyPayment, closeBill, openBill, payWith } from "@/lib/balance";
+import { applyPayment, closeBill, keepPeriod, openBill, payWith } from "@/lib/balance";
 import { trackBilling } from "@/lib/billing-history";
 import { getDb, run } from "@/lib/db";
 import { formatInr, nowStamp, todayISO } from "@/lib/format";
@@ -84,6 +84,7 @@ export function applyClaim(person: Person, claim: UpiClaim, by: string, paidOn =
   );
   const paymentId = Number(saved.lastInsertRowid);
   if (full) closeBill(person, todayISO(), periodEnd, paymentId, advance);
+  else keepPeriod(paymentId, person);
   run("UPDATE upi_claims SET status = 'confirmed', decided_at = ?, decided_by = ?, payment_id = ? WHERE id = ?", nowStamp(), by, paymentId, claim.id);
   return { paymentId, kind };
 }

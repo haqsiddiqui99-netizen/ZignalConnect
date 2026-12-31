@@ -1,8 +1,8 @@
-import { renewalAfterBill } from "@/lib/bill-cycle";
+import { billDay, renewalAfterBill } from "@/lib/bill-cycle";
 import { recordPaymentChange, trackBilling } from "@/lib/billing-history";
-import { invoiceFor, type BillPerson } from "@/lib/charges";
+import { invoiceFor, lineDay, openPeriod, type BillPerson } from "@/lib/charges";
 import { getDb, many, one, run } from "@/lib/db";
-import { formatInr, formatStamp, nowStamp, todayISO } from "@/lib/format";
+import { addDays, formatInr, formatStamp, nowStamp, todayISO } from "@/lib/format";
 import { offDays } from "@/lib/off-days";
 import { listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans } from "@/lib/queries";
 import { incomeDocument } from "@/lib/receipts";
@@ -63,12 +63,20 @@ type Undo = {
   promiseOn: string;
   promiseWasDown: number;
   planBilled: boolean;
-  lines: { table: "customer_extra_plans" | "customer_charges"; id: number; from: string; to: string }[];
+  lines: { table: "customer_extra_plans" | "customer_charges"; id: number; from: string; to: string; day?: number }[];
   charges: number[];
   discounts: number[];
   /** Days the line was off on this bill. Missing on payments from before that was counted. */
   offDays?: number;
+  /** The real bill day, when the due date is cut by a short month. */
+  billDay?: number;
 };
+
+/** Keeps the days the open bill is for with a payment toward it, for the receipt. Call it before the due date moves on. */
+export function keepPeriod(paymentId: number, person: Parameters<typeof openPeriod>[0]) {
+  const { from, to } = openPeriod(person);
+  run("UPDATE payments SET billed_from = ?, billed_to = ? WHERE id = ?", from, to, paymentId);
+}
 
 /**
  * Marks everything on a fully paid bill as billed and moves each renewal on by its own period.
@@ -85,7 +93,6 @@ export function closeBill(
   const extraPlans = listCustomerExtraPlans(person.id);
   const { usedDiscounts } = invoiceFor(person, charges, { discounts: listCustomerDiscounts(person.id), extraPlans });
   const off = offDays(person, today);
-  const next = (line: { renews_on: string; bill_cycle: string }) => renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, off);
   const undo: Undo = {
     renewDate: person.renew_date,
     promiseOn: person.promise_on,
@@ -95,17 +102,25 @@ export function closeBill(
     charges: charges.filter((charge) => charge.frequency === "once" && !charge.billed).map((charge) => charge.id),
     discounts: usedDiscounts,
     offDays: off,
+    billDay: person.bill_day,
   };
-  const move = (table: Undo["lines"][number]["table"], line: { id: number; renews_on: string; bill_cycle: string }) => {
-    const to = next(line);
+  keepPeriod(paymentId, person);
+  // The database keeps the bill day by itself. Only days off give a new one, which a short month could hide.
+  const newDay = (renews: string) => billDay(addDays(renews, off));
+  const move = (table: Undo["lines"][number]["table"], line: { id: number; renews_on: string; bill_cycle: string; bill_day: number }) => {
+    const renews = line.renews_on || person.renew_date;
+    const day = lineDay(person, line);
+    const to = renewalAfterBill(renews, line.bill_cycle, person.renew_date, off, day);
     run(`UPDATE ${table} SET renews_on = ? WHERE id = ?`, to, line.id);
-    undo.lines.push({ table, id: line.id, from: line.renews_on, to });
+    if (to !== renews) run(`UPDATE ${table} SET bill_day = ? WHERE id = ?`, off > 0 ? newDay(renews) : Math.max(day ?? 0, billDay(renews)), line.id);
+    undo.lines.push({ table, id: line.id, from: line.renews_on, to, day: line.bill_day });
   };
   for (const plan of extraPlans) move("customer_extra_plans", plan);
   for (const charge of charges) if (charge.frequency !== "once" && charge.bill_cycle) move("customer_charges", charge);
   for (const id of undo.charges) run("UPDATE customer_charges SET billed = 1 WHERE id = ?", id);
   for (const id of usedDiscounts) run("UPDATE customer_discounts SET billed = 1 WHERE id = ? AND frequency = 'once'", id);
   run("UPDATE customers SET renew_date = ?, status = 'active', promise_on = '', promise_was_down = 0, off_since = '', off_days = 0 WHERE id = ?", periodEnd, person.id);
+  if (off > 0) run("UPDATE customers SET bill_day = ? WHERE id = ?", newDay(person.renew_date), person.id);
   if (person.plan_frequency === "once") run("UPDATE customers SET plan_billed = 1 WHERE id = ?", person.id);
   run("UPDATE payments SET undo = ?, advance = ? WHERE id = ?", JSON.stringify(undo), advance, paymentId);
 }
@@ -226,9 +241,13 @@ function cancelOne(person: { id: number; renew_date: string }, providerId: numbe
           undo.offDays ?? 0,
           person.id,
         );
+        if (undo.billDay) run("UPDATE customers SET bill_day = ? WHERE id = ?", undo.billDay, person.id);
         if (undo.planBilled) run("UPDATE customers SET plan_billed = 0 WHERE id = ?", person.id);
         // A line edited since the payment keeps its new date.
-        for (const line of undo.lines) run(`UPDATE ${line.table} SET renews_on = ? WHERE id = ? AND customer_id = ? AND renews_on = ?`, line.from, line.id, person.id, line.to);
+        for (const line of undo.lines) {
+          const moved = run(`UPDATE ${line.table} SET renews_on = ? WHERE id = ? AND customer_id = ? AND renews_on = ?`, line.from, line.id, person.id, line.to);
+          if (moved.changes && line.day) run(`UPDATE ${line.table} SET bill_day = ? WHERE id = ?`, line.day, line.id);
+        }
         for (const id of undo.charges) run("UPDATE customer_charges SET billed = 0 WHERE id = ? AND customer_id = ?", id, person.id);
         for (const id of undo.discounts) run("UPDATE customer_discounts SET billed = 0 WHERE id = ? AND customer_id = ? AND frequency = 'once'", id, person.id);
       });

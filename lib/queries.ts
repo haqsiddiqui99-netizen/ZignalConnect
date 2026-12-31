@@ -67,6 +67,8 @@ export type Subscriber = {
   /** The day the line went off, or empty while it is on. See lib/off-days.ts. */
   off_since: string;
   off_days: number;
+  /** The real day of the month a bill is due. Later than the day in `renew_date` when that month is too short. */
+  bill_day: number;
   isp_gstin: string;
   offers_opt_out: number;
   user_code: string;
@@ -128,7 +130,11 @@ export type Payment = {
   reference: string;
   paid_at: string;
   period_start: string;
+  /** The next due date after this payment. */
   period_end: string;
+  /** The days the bill was for. Empty on payments from before they were kept. */
+  billed_from: string;
+  billed_to: string;
   note: string;
   kind: "full" | "partial";
   line_items?: string;
@@ -244,7 +250,7 @@ export const subscriberSelect = `
     p.description AS plan_description, c.renew_date, c.installation_date, c.notes,
     CASE WHEN c.plan_cycle <> '' THEN c.plan_cycle ELSE c.bill_cycle END AS bill_cycle, c.plan_amount, c.plan_cycle, c.reminders, c.plan_frequency, c.plan_tax_included, c.plan_tax_percent,
     c.plan_billed, c.invoice_tax_included, c.invoice_tax_percent, c.password_via, c.line_name,
-    c.account_category, c.disconnect_unpaid, c.promise_on, c.promise_was_down, c.cut_for, c.cut_error, c.cut_error_for, c.line_error, c.off_since, c.off_days, c.offers_opt_out, c.user_code,
+    c.account_category, c.disconnect_unpaid, c.promise_on, c.promise_was_down, c.cut_for, c.cut_error, c.cut_error_for, c.line_error, c.off_since, c.off_days, c.bill_day, c.offers_opt_out, c.user_code,
     (SELECT gstin FROM providers WHERE id = u.provider_id) AS isp_gstin
   FROM customers c
   JOIN users u ON u.id = c.user_id
@@ -265,11 +271,12 @@ export type CustomerCharge = {
   activated_on: string;
   /** The next renewal of a charge with its own cycle. Empty for a one-time charge, or one on every bill. */
   renews_on: string;
+  bill_day: number;
 };
 
 export function listCustomerCharges(customerId: number) {
   return many<CustomerCharge>(
-    "SELECT id, customer_id, kind, label, frequency, bill_cycle, amount, billed, tax_included, tax_percent, activated_on, renews_on FROM customer_charges WHERE customer_id = ? ORDER BY id",
+    "SELECT id, customer_id, kind, label, frequency, bill_cycle, amount, billed, tax_included, tax_percent, activated_on, renews_on, bill_day FROM customer_charges WHERE customer_id = ? ORDER BY id",
     customerId,
   );
 }
@@ -305,11 +312,12 @@ export type CustomerExtraPlan = {
   tax_percent: number;
   activated_on: string;
   renews_on: string;
+  bill_day: number;
 };
 
 export function listCustomerExtraPlans(customerId: number) {
   return many<CustomerExtraPlan>(
-    `SELECT e.id, e.customer_id, e.plan_id, e.label, CASE WHEN e.label <> '' THEN e.label ELSE p.name END AS plan_name, p.price, e.bill_cycle, e.amount, e.tax_included, e.tax_percent, e.activated_on, e.renews_on
+    `SELECT e.id, e.customer_id, e.plan_id, e.label, CASE WHEN e.label <> '' THEN e.label ELSE p.name END AS plan_name, p.price, e.bill_cycle, e.amount, e.tax_included, e.tax_percent, e.activated_on, e.renews_on, e.bill_day
      FROM customer_extra_plans e
      JOIN plans p ON p.id = e.plan_id
      WHERE e.customer_id = ?

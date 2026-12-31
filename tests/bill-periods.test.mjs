@@ -84,6 +84,9 @@ test("an older database gets renewal dates once, without charging again for past
   start(old, "./open-db.mjs");
   withDb((db) => {
     const { id, plan_id: planId } = db.prepare("SELECT id, plan_id FROM customers LIMIT 1").get();
+    for (const table of ["customers", "customer_extra_plans", "customer_charges"]) {
+      db.exec(`DROP TRIGGER ${table}_bill_day; DROP TRIGGER ${table}_bill_day_new; ALTER TABLE ${table} DROP COLUMN bill_day`);
+    }
     db.exec("ALTER TABLE customer_charges DROP COLUMN renews_on; DELETE FROM customer_charges; DELETE FROM customer_extra_plans");
     db.prepare("UPDATE customers SET bill_cycle = 'monthly', installation_date = '2025-01-05', renew_date = '2026-03-05' WHERE id = ?").run(id);
     const plan = db.prepare("INSERT INTO customer_extra_plans (customer_id, plan_id, bill_cycle, activated_on, renews_on) VALUES (?, ?, ?, ?, ?)");

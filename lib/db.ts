@@ -4,7 +4,7 @@ import path from "path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { DEMO_ADMIN, DEMO_OPERATOR } from "@/lib/demo";
 import { makeBackup, swapInRestore } from "@/lib/backup-file";
-import { firstRenewal, nextDue, renewalAfterBill, renewalAfterInstallation, renewalBefore } from "@/lib/bill-cycle";
+import { billCycleOf, billDay, firstRenewal, nextDue, renewalAfterBill, renewalAfterInstallation, renewalBefore } from "@/lib/bill-cycle";
 import { addDays, addMonths, isDate, nowStamp, todayISO } from "@/lib/format";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { codeNumber, nextFreeCode, type CodeCategory } from "@/lib/code-gen";
@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 19;
+const SCHEMA = 20;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -81,6 +81,7 @@ export function getDb() {
   }
   ensureCustomerTaxColumns(globalForDb.lumenDb);
   ensureLineRenewals(globalForDb.lumenDb);
+  ensureBillDays(globalForDb.lumenDb);
   ensurePlatformAdmin(globalForDb.lumenDb);
   retirePublishedDemoLogins(globalForDb.lumenDb);
   const operatorColumns = columnNames(globalForDb.lumenDb, "platform_admins");
@@ -542,6 +543,11 @@ function ensureReceiptSchema(db: DatabaseSync) {
   // The ISP's GSTIN on the day of the payment, so adding one later does not put GST on earlier receipts. NULL when it was not kept yet.
   if (paymentColumns.size > 0 && !paymentColumns.has("seller_gstin")) {
     db.exec("ALTER TABLE payments ADD COLUMN seller_gstin TEXT");
+  }
+  // The days the bill was for. Empty on payments from before they were kept, whose receipts stay as they were.
+  if (paymentColumns.size > 0 && !paymentColumns.has("billed_from")) {
+    db.exec("ALTER TABLE payments ADD COLUMN billed_from TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE payments ADD COLUMN billed_to TEXT NOT NULL DEFAULT ''");
   }
   // A trigger, so no way of recording a payment can miss its number or use one twice. The year starts on 1 April.
   db.exec(`
@@ -1321,6 +1327,85 @@ function ensureLineRenewals(db: DatabaseSync) {
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+const BILL_DAYS = [
+  { table: "customers", due: "renew_date", start: "installation_date" },
+  { table: "customer_extra_plans", due: "renews_on", start: "activated_on" },
+  { table: "customer_charges", due: "renews_on", start: "activated_on" },
+];
+
+/**
+ * `bill_day` is the real day of the month a line is due, so 28 February goes on to 31 March for a line of the 31st.
+ * Triggers keep it, so no way of changing a due date can forget it. It changes with the due date, except on the last day
+ * of a month: that date can stand for a later day, taken from a new start date, the day before, or the start date.
+ */
+function ensureBillDays(db: DatabaseSync) {
+  if (!columnNames(db, "customers").has("bill_day")) startBillDays(db);
+  for (const { table, due, start } of BILL_DAYS) {
+    const day = (value: string) => `CAST(substr(${value}, 9, 2) AS INTEGER)`;
+    const now = day(`NEW.${due}`);
+    const from = day(`NEW.${start}`);
+    const last = `NEW.${due} = date(NEW.${due}, 'start of month', '+1 month', '-1 day')`;
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS ${table}_bill_day_new AFTER INSERT ON ${table} BEGIN
+        UPDATE ${table} SET bill_day = CASE WHEN ${last} AND ${from} >= ${now} THEN ${from} ELSE ${now} END WHERE id = NEW.id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS ${table}_bill_day AFTER UPDATE OF ${due} ON ${table} WHEN NEW.${due} <> OLD.${due} BEGIN
+        UPDATE ${table} SET bill_day = CASE
+          WHEN NOT ${last} THEN ${now}
+          WHEN NEW.${start} <> OLD.${start} AND ${from} >= ${now} THEN ${from}
+          WHEN OLD.bill_day >= ${now} THEN OLD.bill_day
+          WHEN ${from} >= ${now} THEN ${from}
+          ELSE ${now} END WHERE id = NEW.id;
+      END;
+    `);
+  }
+}
+
+/**
+ * Runs once. Bills of the 29th to 31st used to move to the 28th after February and stay there. The real day comes back only
+ * where the payments show it: each one moved the due date by exactly one period, back to a bill on the later day.
+ * The open bill keeps its date. The one after it is on the real day again.
+ */
+function startBillDays(db: DatabaseSync) {
+  type Person = { id: number; installed: string; renews: string; cycle: string };
+  type Paid = { period_start: string; period_end: string; undo: string };
+  db.exec("SAVEPOINT bill_days");
+  try {
+    for (const { table } of BILL_DAYS) db.exec(`ALTER TABLE ${table} ADD COLUMN bill_day INTEGER NOT NULL DEFAULT 0`);
+    const people = db.prepare("SELECT id, installation_date AS installed, COALESCE(renew_date, '') AS renews, bill_cycle AS cycle FROM customers").all() as Person[];
+    const payments = db.prepare("SELECT period_start, period_end, undo FROM payments WHERE customer_id = ? AND kind = 'full' ORDER BY id DESC");
+    const save = db.prepare("UPDATE customers SET bill_day = ? WHERE id = ?");
+    for (const person of people) {
+      if (!isDate(person.renews)) continue;
+      let first = person.renews;
+      let whole = true;
+      if (billCycleOf(person.cycle).months > 0) {
+        for (const paid of payments.all(person.id) as Paid[]) {
+          const due = (paid.undo && (JSON.parse(paid.undo) as { renewDate?: string }).renewDate) || paid.period_start;
+          whole = isDate(due) && paid.period_end === first && nextDue(due, person.cycle) === first;
+          if (!whole) break;
+          first = due;
+        }
+      }
+      save.run(Math.max(billDay(person.renews), whole ? billDay(first, person.installed) : billDay(first)), person.id);
+    }
+    for (const { table } of BILL_DAYS.slice(1)) {
+      const lines = db
+        .prepare(`SELECT l.id, l.renews_on, l.activated_on, c.renew_date, c.installation_date, c.bill_day FROM ${table} l JOIN customers c ON c.id = l.customer_id WHERE l.renews_on <> ''`)
+        .all() as { id: number; renews_on: string; activated_on: string; renew_date: string; installation_date: string; bill_day: number }[];
+      const saveLine = db.prepare(`UPDATE ${table} SET bill_day = ? WHERE id = ?`);
+      for (const line of lines) {
+        saveLine.run(line.renews_on === line.renew_date ? line.bill_day : billDay(line.renews_on, line.activated_on || line.installation_date), line.id);
+      }
+    }
+    db.exec("RELEASE bill_days");
+  } catch (error) {
+    db.exec("ROLLBACK TO bill_days");
+    db.exec("RELEASE bill_days");
     throw error;
   }
 }

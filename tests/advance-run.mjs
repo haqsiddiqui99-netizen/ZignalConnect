@@ -49,7 +49,7 @@ const due = (date) => run("UPDATE customers SET renew_date = ? WHERE id = ?", da
 const doc = (paymentId) => incomeDocument(paymentId, { role: "admin", providerId: desk, uid: 0 });
 // Each renewal counts from the one before, as the app does it.
 const months = [addMonths(today, 1)];
-months.push(addMonths(months[0], 1), addMonths(addMonths(months[0], 1), 1));
+months.push(addMonths(today, 2), addMonths(today, 3));
 const out = { today, months };
 
 // Three months at once.

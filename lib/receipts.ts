@@ -68,6 +68,8 @@ type IncomeRow = {
   paid_at: string;
   period_start: string;
   period_end: string;
+  billed_from: string;
+  billed_to: string;
   note: string;
   kind: string;
   receipt_snapshot: string;
@@ -150,6 +152,7 @@ function buildIncome(row: IncomeRow): ReceiptDoc {
   const part = partTax(row, kept[0]);
   const stored = row.kind === "partial" ? [] : kept;
   const received = -stored.filter((line) => line.description === RECEIVED_EARLIER).reduce((sum, line) => sum + line.amount, 0);
+  const period = `${formatDate(row.billed_from || row.period_start)} to ${formatDate(row.billed_to || row.period_end)}`;
   const lines =
     received > 0
       ? balanceLine(stored, row.amount, received)
@@ -157,7 +160,7 @@ function buildIncome(row: IncomeRow): ReceiptDoc {
       ? stored.map((line) => ({ description: line.description, sac: line.gst ? "" : "998422", amount: line.amount }))
       : [
           {
-            description: `${partial}${row.plan_name}, ${formatDate(row.period_start)} to ${formatDate(row.period_end)}`,
+            description: `${partial}${row.plan_name}, ${period}`,
             sac: "998422",
             amount: part ? part.taxable : row.amount,
           },
@@ -194,7 +197,7 @@ function buildIncome(row: IncomeRow): ReceiptDoc {
     ...(gst ? (part ?? keptTax(row, stored, received)) : { taxes: [], taxable: row.amount }),
     method: row.method,
     reference: row.reference,
-    period: `${formatDate(row.period_start)} to ${formatDate(row.period_end)}`,
+    period,
     note: row.note,
   };
 }
@@ -214,7 +217,7 @@ function cancelledDocument(paymentId: number, viewer: { role: "admin" | "custome
 
 export function incomeDocument(paymentId: number, viewer: { role: "admin" | "customer"; providerId: number; uid: number }) {
   const row = one<IncomeRow>(
-    `SELECT pay.id, pay.amount, pay.method, pay.reference, pay.paid_at, pay.period_start, pay.period_end,
+    `SELECT pay.id, pay.amount, pay.method, pay.reference, pay.paid_at, pay.period_start, pay.period_end, pay.billed_from, pay.billed_to,
             pay.note, pay.kind, pay.receipt_snapshot, pay.line_items, pay.receipt_no, pay.seller_gstin, u.id AS user_id, u.name AS customer_name, u.email,
             c.mobile, c.address, c.city, c.pincode, c.state, c.country, p.name AS plan_name, pr.id AS provider_id, pr.name AS isp_name,
             pr.gstin, pr.address AS isp_address, pr.city AS isp_city, pr.state AS isp_state, pr.country AS isp_country,

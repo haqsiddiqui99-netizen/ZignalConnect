@@ -507,7 +507,7 @@ export function SubscriberBilling({
                       <td>{payment.method}</td>
                       <td className="num">{formatInr(payment.amount)}</td>
                       <td>
-                        {showDate(payment.period_start)} to {showDate(payment.period_end)}
+                        {showDate(payment.billed_from || payment.period_start)} to {showDate(payment.billed_to || payment.period_end)}
                         {payment.note ? <div className="fine">{payment.note}</div> : null}
                       </td>
                       <td>
@@ -571,6 +571,7 @@ export function SubscriberBilling({
                         frequency={planCycle}
                         activated={person.installation_date}
                         renewal={person.renew_date}
+                        billDay={person.bill_day}
                         amount={
                           <label className="field">
                             <span>Amount (₹)</span>
@@ -824,7 +825,7 @@ export function SubscriberBilling({
                   <th>When</th>
                   <th>Method</th>
                   <th className="num">Amount</th>
-                  <th>Covers until</th>
+                  <th>Period</th>
                   <th></th>
                 </tr>
               </thead>
@@ -842,7 +843,7 @@ export function SubscriberBilling({
                     </td>
                     <td className="num">{formatInr(payment.amount)}</td>
                     <td>
-                      {formatDate(payment.period_end)}
+                      {showDate(payment.billed_from || payment.period_start)} to {showDate(payment.billed_to || payment.period_end)}
                       {payment.note ? <div className="fine">{payment.note}</div> : null}
                       <Link href={`/provider/receipt/income/${payment.id}`}>Receipt</Link>
                     </td>
