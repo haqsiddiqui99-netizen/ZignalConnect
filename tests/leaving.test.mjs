@@ -97,5 +97,6 @@ test("somebody who left or is written off is not counted, but can be found", () 
   assert.deepEqual(now, { customers: 1, overdue: 1, renewals: 1, left: 0, active: 1, off: 0, inAll: true, inLeft: 0, found: 1, inOverdue: 1 });
   assert.deepEqual(after, { customers: 0, overdue: 0, renewals: 0, left: 1, active: 0, off: 0, inAll: false, inLeft: 1, found: 1, inOverdue: 0 });
   assert.deepEqual(out.offers, [true, false]);
-  assert.deepEqual(out.fee, [[510, 40], [490, 0]]);
+  // The fee stays for this month. See fee-peak.test.mjs.
+  assert.deepEqual(out.fee, [[510, 40], [490, 40]]);
 });

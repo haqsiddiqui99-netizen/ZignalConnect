@@ -41,7 +41,7 @@ export default async function BillingPage({
             {paid?.paidUntil ? ` Paid until ${formatDate(paid.paidUntil)}.` : ""}
             {late ? ` The desk fee was due ${formatDate(late)}.` : ""}
             {usage.overage > 0
-              ? ` ${usage.overage} subscribers are over the ${limitLabel(usage.customerCap)} cap (${formatInr(usage.overageDue)} at ₹${OVERAGE_RATE} each).`
+              ? ` ${usage.overage} subscribers ${usage.feeCustomers > usage.customers ? "were" : "are"} over the ${limitLabel(usage.customerCap)} cap${usage.feeCustomers > usage.customers ? `, counting the most this month (${usage.feeCustomers})` : ""} (${formatInr(usage.overageDue)} at ₹${OVERAGE_RATE} each).`
               : ""}
             {usage.staffOverage > 0
               ? ` ${usage.staffOverage} staff ${usage.staffOverage === 1 ? "login is" : "logins are"} over the ${limitLabel(usage.staffCap)} included (${formatInr(usage.staffOverageDue)} at ₹10 each per month).`
@@ -66,7 +66,7 @@ export default async function BillingPage({
       ) : null}
       <p className="fine">
         Upgrade opens a payment page for that plan. During a trial, Pay on the current plan opens the same page, so the desk can be paid before the trial ends. The desk fee follows the term you pick, and GST is added on top of that fee. The ₹{OVERAGE_RATE} subscriber overflow, extra staff at ₹10
-        each, and extra messages at ₹0.50 stay monthly. You can renew in the last {RENEW_DAYS} days of a paid term, and the next one starts when it ends. Moving to a different plan starts it today, and the unused days of the old plan become extra days on the new one.
+        each, and extra messages at ₹0.50 stay monthly. The overflow is for the most subscribers the desk had in the month. You can renew in the last {RENEW_DAYS} days of a paid term, and the next one starts when it ends. Moving to a different plan starts it today, and the unused days of the old plan become extra days on the new one.
       </p>
       <DeskPlanCards
         currentPlan={usage.plan}

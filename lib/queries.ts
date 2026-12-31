@@ -200,6 +200,9 @@ export type StaffMember = {
 };
 
 export type ProviderRecord = {
+  /** The most subscribers the desk had in `peak_month`, noted when somebody left or was written off. */
+  peak_month: string;
+  peak_customers: number;
   id: number;
   name: string;
   product_plan: ProductPlan;
@@ -416,7 +419,8 @@ export function trialStatus(trialEnds: string) {
   return { active: true, ended: false, ends: trialEnds, daysLeft };
 }
 
-export function getUsage(providerId: number) {
+/** `customers` is how many there are now. The fee is for `feeCustomers`, the most there were this month. */
+export function getUsage(providerId: number, today = todayISO()) {
   const provider = getProvider(providerId);
   const plan = provider?.product_plan && isProductPlan(provider.product_plan) ? provider.product_plan : "pro";
   const customers = one<{ n: number }>(
@@ -432,12 +436,14 @@ export function getUsage(providerId: number) {
   const staffCap = staffLimit(plan);
   const customerCount = customers?.n ?? 0;
   const staffCount = staff?.n ?? 0;
-  const overage = Math.max(0, customerCount - customerCap);
+  const feeCustomers = Math.max(customerCount, provider?.peak_month === today.slice(0, 7) ? provider.peak_customers : 0);
+  const overage = Math.max(0, feeCustomers - customerCap);
   const staffOverage = Number.isFinite(staffCap) ? Math.max(0, staffCount - staffCap) : 0;
   return {
     provider,
     plan,
     customers: customerCount,
+    feeCustomers,
     staff: staffCount,
     customerCap,
     overflowCap: hardCap,

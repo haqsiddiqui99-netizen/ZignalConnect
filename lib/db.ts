@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 23;
+const SCHEMA = 24;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -82,6 +82,7 @@ export function getDb() {
   ensureCustomerTaxColumns(globalForDb.lumenDb);
   ensureLineRenewals(globalForDb.lumenDb);
   ensureBillDays(globalForDb.lumenDb);
+  ensurePeaks(globalForDb.lumenDb);
   ensurePlatformAdmin(globalForDb.lumenDb);
   retirePublishedDemoLogins(globalForDb.lumenDb);
   const operatorColumns = columnNames(globalForDb.lumenDb, "platform_admins");
@@ -1336,6 +1337,25 @@ const BILL_DAYS = [
   { table: "customer_extra_plans", due: "renews_on", start: "activated_on" },
   { table: "customer_charges", due: "renews_on", start: "activated_on" },
 ];
+
+/**
+ * The fee for extra subscribers follows the highest number a desk had in the month, so marking people as left, or writing
+ * them off, just before the fee is settled does not lower it. The number only falls here, so it is kept right before each fall.
+ * A trial is free, so the number in it does not count. Days are Indian ones, as in `todayISO`.
+ */
+function ensurePeaks(db: DatabaseSync) {
+  const columns = columnNames(db, "providers");
+  if (!columns.has("peak_month")) db.exec("ALTER TABLE providers ADD COLUMN peak_month TEXT NOT NULL DEFAULT ''");
+  if (!columns.has("peak_customers")) db.exec("ALTER TABLE providers ADD COLUMN peak_customers INTEGER NOT NULL DEFAULT 0");
+  const today = "date('now', '+330 minutes')";
+  const month = `substr(${today}, 1, 7)`;
+  const count = "(SELECT COUNT(*) FROM users u JOIN customers c ON c.user_id = u.id WHERE u.provider_id = providers.id AND c.left_on = '' AND c.status <> 'write_off')";
+  db.exec(`CREATE TRIGGER IF NOT EXISTS customers_peak BEFORE UPDATE OF status, left_on ON customers
+    WHEN OLD.left_on = '' AND OLD.status <> 'write_off' AND (NEW.left_on <> '' OR NEW.status = 'write_off') BEGIN
+    UPDATE providers SET peak_customers = MAX(${count}, CASE WHEN peak_month = ${month} THEN peak_customers ELSE 0 END), peak_month = ${month}
+      WHERE id = (SELECT provider_id FROM users WHERE id = OLD.user_id) AND (trial_ends = '' OR trial_ends < ${today});
+  END`);
+}
 
 /**
  * `bill_day` is the real day of the month a line is due, so 28 February goes on to 31 March for a line of the 31st.

@@ -18,8 +18,8 @@ export function LeaveCard({ person, chosen }: { person: Subscriber; chosen: stri
     <article className="card">
       <h2>Mark {person.name} as left</h2>
       <p className="fine">
-        For somebody who closed their connection. The line is turned off, no more bills are made, and they stop counting toward your plan limit. Payments,
-        receipts and complaints are kept.
+        For somebody who closed their connection. The line is turned off, no more bills are made, and they stop counting toward your plan limit. The fee for
+        extra subscribers is for the most you had in a month, so it goes down from next month. Payments, receipts and complaints are kept.
       </p>
       <form method="get" className="demo-row" style={{ marginTop: 16, alignItems: "end" }}>
         <input type="hidden" name="leave" value="1" />

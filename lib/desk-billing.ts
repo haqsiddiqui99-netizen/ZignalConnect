@@ -181,7 +181,7 @@ export function ensureDeskCharge(providerId: number, today = todayISO()) {
     else if (from.slice(0, 7) === period) return;
   }
 
-  const usage = getUsage(providerId);
+  const usage = getUsage(providerId, today);
   const plan = isProductPlan(provider.product_plan) ? provider.product_plan : "pro";
   const before = monthRow(providerId, previousPeriod(period));
   const brought = before?.paid_at && !before.unbilled_carried && (before.unbilled_overage > 0 || before.unbilled_staff > 0) ? before : null;
@@ -226,7 +226,7 @@ export function syncDeskOverflow(providerId: number, today = todayISO()) {
     return;
   }
   if (row.unbilled_carried) return;
-  const usage = getUsage(providerId);
+  const usage = getUsage(providerId, today);
   const unbilled = Math.max(0, usage.overageDue - row.overage_amount);
   const unbilledStaff = Math.max(0, usage.staffOverageDue - row.staff_overage_amount);
   if (unbilled === row.unbilled_overage && unbilledStaff === row.unbilled_staff) return;

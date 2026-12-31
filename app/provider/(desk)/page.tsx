@@ -298,7 +298,7 @@ export default async function AdminHome({
               : usage.overflowSlots === 0
                 ? `Past the 10% overflow (${limitLabel(usage.overflowCap)}). Upgrade to the next tier to add more. `
                 : usage.overage > 0
-                  ? `${usage.overage} subscribers over the ${limitLabel(usage.customerCap)} cap, at ₹${OVERAGE_RATE} each (${formatInr(usage.overageDue)} this month). ${usage.overflowSlots} overflow slots left. ${
+                  ? `${usage.overage} subscribers over the ${limitLabel(usage.customerCap)} cap${usage.feeCustomers > usage.customers ? `, from the most this month (${usage.feeCustomers})` : ""}, at ₹${OVERAGE_RATE} each (${formatInr(usage.overageDue)} this month). ${usage.overflowSlots} overflow slots left. ${
                       unbilled > 0
                         ? `${formatInr(unbilled)} was added after this month's invoice was paid, so it is added to next month's bill together with next month's overflow. `
                         : ""
