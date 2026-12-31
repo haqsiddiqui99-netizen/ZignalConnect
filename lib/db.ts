@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 20;
+const SCHEMA = 21;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -1344,6 +1344,10 @@ const BILL_DAYS = [
  */
 function ensureBillDays(db: DatabaseSync) {
   if (!columnNames(db, "customers").has("bill_day")) startBillDays(db);
+  // A start belongs to one bill. Whoever moves the due date and wants to keep it saves it again after that.
+  db.exec(`CREATE TRIGGER IF NOT EXISTS customers_bill_from AFTER UPDATE OF renew_date ON customers WHEN NEW.renew_date <> OLD.renew_date AND NEW.bill_from <> '' BEGIN
+    UPDATE customers SET bill_from = '' WHERE id = NEW.id;
+  END`);
   for (const { table, due, start } of BILL_DAYS) {
     const day = (value: string) => `CAST(substr(${value}, 9, 2) AS INTEGER)`;
     const now = day(`NEW.${due}`);
@@ -1477,6 +1481,9 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
     ["line_error", "TEXT NOT NULL DEFAULT ''"],
     ["offers_opt_out", "INTEGER NOT NULL DEFAULT 0"],
     ["user_code", "TEXT NOT NULL DEFAULT ''"],
+    // The main plans before this one, and where the open bill starts when a new cycle moved its due date.
+    ["plan_parts", "TEXT NOT NULL DEFAULT ''"],
+    ["bill_from", "TEXT NOT NULL DEFAULT ''"],
   ];
   for (const [name, definition] of adds) {
     if (!columns.has(name)) db.exec(`ALTER TABLE customers ADD COLUMN ${name} ${definition}`);

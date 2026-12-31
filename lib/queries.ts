@@ -69,6 +69,9 @@ export type Subscriber = {
   off_days: number;
   /** The real day of the month a bill is due. Later than the day in `renew_date` when that month is too short. */
   bill_day: number;
+  /** See `BillPerson` for these two. */
+  bill_from: string;
+  plan_parts: string;
   isp_gstin: string;
   offers_opt_out: number;
   user_code: string;
@@ -250,7 +253,7 @@ export const subscriberSelect = `
     p.description AS plan_description, c.renew_date, c.installation_date, c.notes,
     CASE WHEN c.plan_cycle <> '' THEN c.plan_cycle ELSE c.bill_cycle END AS bill_cycle, c.plan_amount, c.plan_cycle, c.reminders, c.plan_frequency, c.plan_tax_included, c.plan_tax_percent,
     c.plan_billed, c.invoice_tax_included, c.invoice_tax_percent, c.password_via, c.line_name,
-    c.account_category, c.disconnect_unpaid, c.promise_on, c.promise_was_down, c.cut_for, c.cut_error, c.cut_error_for, c.line_error, c.off_since, c.off_days, c.bill_day, c.offers_opt_out, c.user_code,
+    c.account_category, c.disconnect_unpaid, c.promise_on, c.promise_was_down, c.cut_for, c.cut_error, c.cut_error_for, c.line_error, c.off_since, c.off_days, c.bill_day, c.bill_from, c.plan_parts, c.offers_opt_out, c.user_code,
     (SELECT gstin FROM providers WHERE id = u.provider_id) AS isp_gstin
   FROM customers c
   JOIN users u ON u.id = c.user_id

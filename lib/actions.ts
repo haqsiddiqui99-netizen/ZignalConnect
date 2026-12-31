@@ -69,9 +69,10 @@ import { accountUpdate, saveAccountUpdate } from "@/lib/import-account";
 import { MISS_LIMIT, hasBox, keepLineError, retryLines, setLine } from "@/lib/line-sync";
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
 import { noteAddedOff, noteLineStatus, renewalAfterPayment } from "@/lib/off-days";
+import { planChange } from "@/lib/plan-change";
 import { postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
-import { billClock, blankChargeAmount, extraPlanSettlement, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
+import { billClock, blankChargeAmount, extraPlanSettlement, mainPlanAmount, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { backUpNow } from "@/lib/backup";
 import { applyPayment, cancelPayment, closeBill, correctedAdvance, keepPeriod, openBill, withReceived } from "@/lib/balance";
 import { doublePayment } from "@/lib/double-payment";
@@ -734,10 +735,21 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
   // The cycle comes with the main plan's price, so it is changed with Change Plan, not here.
   const input = { ...parsed.value, billCycle: current.bill_cycle };
 
-  const renewDate =
-    input.installationDate !== current.installation_date
-      ? renewalAfterInstallation(input.installationDate, input.billCycle)
-      : current.renew_date;
+  const plan = one<{ name: string; price: number }>("SELECT name, price FROM plans WHERE id = ?", input.planId);
+  const kept = input.planId === current.plan_id || !plan;
+  const change = planChange(
+    current,
+    {
+      planId: input.planId,
+      name: kept ? current.plan_name : plan.name,
+      amount: kept ? mainPlanAmount(current) : cycleAmount(plan.price, input.billCycle),
+      cycle: input.billCycle,
+      taxIncluded: current.plan_tax_included !== 0,
+      taxPercent: current.plan_tax_percent,
+      activated: input.installationDate,
+    },
+    todayISO(),
+  );
   const emailTaken = emailProblem(input.email, session.providerId, current.user_id);
   if (emailTaken) return { error: emailTaken, field: "email" };
 
@@ -758,7 +770,7 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
         input.country,
         input.status,
         input.planId,
-        renewDate,
+        change.renews,
         input.installationDate,
         input.notes,
         allows(session.productPlan, "areas") ? input.area : current.area,
@@ -772,6 +784,7 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
         input.userCode,
         id,
       );
+      keepPlanParts(id, change);
     });
     noteLineStatus(id);
     if (input.status === "active" && current.status !== "active") leaveOverdueLineOn(id);
@@ -1104,6 +1117,11 @@ function readServiceDates(formData: FormData, cycle = "", current: { activated: 
   return { ok: true as const, activated, renews };
 }
 
+/** Call this after the new plan and its due date are saved. */
+function keepPlanParts(customerId: number, change: { billFrom: string; planParts: string }) {
+  run("UPDATE customers SET bill_from = ?, plan_parts = ? WHERE id = ?", change.billFrom, change.planParts, customerId);
+}
+
 export async function saveSubscriberPlan(formData: FormData) {
   const session = await requireRole("admin");
   const current = billingCustomer(session.providerId, formData);
@@ -1113,15 +1131,10 @@ export async function saveSubscriberPlan(formData: FormData) {
   const amount = Number(formData.get("amount"));
   const tax = billingTax(formData);
   if (!isBillCycle(cycle)) billingGo(current.id, { line: "plan", error: "Choose how often this internet plan is billed." });
-  const dates = readServiceDates(formData, cycle, {
-    activated: current.installation_date,
-    cycle: current.plan_cycle || current.bill_cycle,
-    renews: current.renew_date,
-    day: current.bill_day,
-  });
+  const activated = readText(formData, "activated_on");
   if (!Number.isInteger(amount) || amount <= 0) billingGo(current.id, { line: "plan", error: "Enter the plan amount in whole rupees." });
   if (!tax.ok) billingGo(current.id, { line: "plan", error: "Tax is a percent such as 18, or included." });
-  if (!dates.ok) billingGo(current.id, { line: "plan", error: dates.error });
+  if (!isDate(activated)) billingGo(current.id, { line: "plan", error: "Enter the activation date." });
   let planId = current.plan_id;
   let planLabel = "";
   if (token === "__custom__") {
@@ -1134,6 +1147,13 @@ export async function saveSubscriberPlan(formData: FormData) {
       billingGo(current.id, { line: "plan", error: "Choose an internet plan from the catalogue." });
     }
   }
+  const name = planLabel || (one<{ name: string }>("SELECT name FROM plans WHERE id = ?", planId)?.name ?? current.plan_name);
+  const change = planChange(
+    current,
+    { planId, name, amount, cycle, taxIncluded: tax.taxIncluded, taxPercent: tax.taxPercent, activated },
+    todayISO(),
+    readText(formData, "plan_from") === "fix",
+  );
   trackBilling(current.id, session.name, () => {
     run(
       "UPDATE customers SET plan_id = ?, plan_label = ?, plan_amount = ?, plan_cycle = ?, bill_cycle = ?, plan_tax_included = ?, plan_tax_percent = ?, installation_date = ?, renew_date = ? WHERE id = ?",
@@ -1144,10 +1164,11 @@ export async function saveSubscriberPlan(formData: FormData) {
       cycle,
       tax.taxIncluded ? 1 : 0,
       tax.taxPercent,
-      dates.activated,
-      dates.renews,
+      activated,
+      change.renews,
       current.id,
     );
+    keepPlanParts(current.id, change);
   });
   refresh();
   billingGo(current.id, { notice: "Internet plan updated." });
@@ -1735,7 +1756,15 @@ export async function savePlan(formData: FormData) {
     if (!one("SELECT id FROM plans WHERE id = ? AND provider_id = ?", id, session.providerId)) {
       go("/provider/plans", { error: "That plan was not found." });
     }
+    // Subscribers without a price of their own follow the catalogue. Their days up to today keep the old price.
+    const followers = many<{ id: number }>("SELECT id FROM customers WHERE plan_id = ? AND plan_amount = 0", id).flatMap((row) => {
+      const person = getSubscriber(row.id, session.providerId);
+      if (!person || person.price === price) return [];
+      const next = { planId: id, name, amount: cycleAmount(price, person.bill_cycle), cycle: person.bill_cycle, taxIncluded: person.plan_tax_included !== 0, taxPercent: person.plan_tax_percent, activated: person.installation_date };
+      return [{ id: row.id, change: planChange(person, next, todayISO()) }];
+    });
     trackBilling(subscribersOnPlan(id), `${session.name} (catalogue)`, () => {
+      for (const follower of followers) keepPlanParts(follower.id, follower.change);
       run(
         "UPDATE plans SET name = ?, speed_mbps = ?, price = ?, data_cap = ?, description = ?, code = ? WHERE id = ? AND provider_id = ?",
         name,

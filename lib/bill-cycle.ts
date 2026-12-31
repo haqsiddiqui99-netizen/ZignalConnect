@@ -62,7 +62,7 @@ export function cycleAmount(monthlyPrice: number, value: string) {
   return monthlyPrice * cycle.months;
 }
 
-function daySpan(start: string, end: string) {
+export function daySpan(start: string, end: string) {
   const [ys, ms, ds] = start.split("-").map(Number);
   const [ye, me, de] = end.split("-").map(Number);
   return Math.round((new Date(ye, me - 1, de).getTime() - new Date(ys, ms - 1, ds).getTime()) / 86_400_000);
@@ -96,12 +96,26 @@ function cyclesFrom(start: string, cycle: string, count: number, day = 0) {
   return item.days > 0 ? addDays(start, item.days * count) : addMonths(start, item.months * count, day);
 }
 
-/** The bill a line is charged on: its due date, how often the main plan is billed, and the real bill day. */
-export type BillClock = { renews: string; cycle: string; day?: number };
+/** The bill a line is charged on: its due date, how often the main plan is billed, and the real bill day. `from` is where it starts, when that is not one cycle back. */
+export type BillClock = { renews: string; cycle: string; day?: number; from?: string };
 
 /** The bill before this one. */
 export function renewalBefore(bill: BillClock) {
+  if (bill.from && bill.from < bill.renews) return bill.from;
   return cyclesFrom(bill.renews, bill.cycle, -1, bill.day);
+}
+
+/** How many cycles there are between two dates, with a part of one at the end. `back` counts from `to`, which leaves the part at the start. */
+export function cyclesBetween(from: string, to: string, cycle: string, day = 0, back = false) {
+  if (!isDate(from) || !isDate(to) || from >= to) return 0;
+  const start = back ? to : from;
+  const goal = dayOf(addDays(start, 1)) === 1 ? day : 0;
+  const at = (count: number) => (count === 0 ? start : cyclesFrom(start, cycle, back ? -count : count, goal));
+  const inside = (date: string) => (back ? date >= from : date <= to);
+  let whole = 0;
+  while (inside(at(whole + 1)) && whole < 5000) whole += 1;
+  const [a, b] = [at(whole), at(whole + 1)];
+  return whole + (back ? daySpan(from, a) / daySpan(b, a) : daySpan(a, to) / daySpan(a, b));
 }
 
 /**

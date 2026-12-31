@@ -70,6 +70,8 @@ type Undo = {
   offDays?: number;
   /** The real bill day, when the due date is cut by a short month. */
   billDay?: number;
+  /** Where the bill started. */
+  billFrom?: string;
 };
 
 /** Keeps the days the open bill is for with a payment toward it, for the receipt. Call it before the due date moves on. */
@@ -103,6 +105,7 @@ export function closeBill(
     discounts: usedDiscounts,
     offDays: off,
     billDay: person.bill_day,
+    billFrom: openPeriod(person).from,
   };
   keepPeriod(paymentId, person);
   // The database keeps the bill day by itself. Only days off give a new one, which a short month could hide.
@@ -242,6 +245,8 @@ function cancelOne(person: { id: number; renew_date: string }, providerId: numbe
           person.id,
         );
         if (undo.billDay) run("UPDATE customers SET bill_day = ? WHERE id = ?", undo.billDay, person.id);
+        // The plan can have another cycle by now, so the start of the bill is not worked out again.
+        if (undo.billFrom) run("UPDATE customers SET bill_from = ? WHERE id = ?", undo.billFrom, person.id);
         if (undo.planBilled) run("UPDATE customers SET plan_billed = 0 WHERE id = ?", person.id);
         // A line edited since the payment keeps its new date.
         for (const line of undo.lines) {

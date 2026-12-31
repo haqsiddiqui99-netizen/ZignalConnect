@@ -24,7 +24,7 @@ function afterPaying(account: Account, usedDiscounts: number[], today: string): 
     return { ...line, renews_on: renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, off, day), bill_day: off > 0 ? 0 : day };
   };
   return {
-    person: { ...person, plan_billed: 1, renew_date: renewalAfterPayment(person, today), off_days: 0, bill_day: off > 0 ? 0 : person.bill_day },
+    person: { ...person, plan_billed: 1, renew_date: renewalAfterPayment(person, today), off_days: 0, bill_from: "", bill_day: off > 0 ? 0 : person.bill_day },
     charges: account.charges.map((charge) => (charge.frequency === "once" ? { ...charge, billed: 1 } : move(charge))),
     discounts: account.discounts.map((discount) => (usedDiscounts.includes(discount.id) ? { ...discount, billed: 1 } : discount)),
     extraPlans: account.extraPlans.map(move),
@@ -35,7 +35,7 @@ function afterPaying(account: Account, usedDiscounts: number[], today: string): 
 function monthlyAmount(account: Account, today: string) {
   const regular = {
     ...account,
-    person: { ...account.person, plan_billed: 1 },
+    person: { ...account.person, plan_billed: 1, bill_from: "", plan_parts: "" },
     charges: account.charges.filter((charge) => charge.frequency !== "once"),
     discounts: account.discounts.filter((discount) => discount.frequency !== "once"),
   };

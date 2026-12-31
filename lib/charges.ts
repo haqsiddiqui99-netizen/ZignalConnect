@@ -1,4 +1,4 @@
-import { billCycleLabel, billedPeriod, cycleAmount, incompleteCycleCharge, isBillCycle, periodStart, periodsOnBill, type BillClock } from "@/lib/bill-cycle";
+import { billCycleLabel, billedPeriod, cycleAmount, cyclesBetween, daySpan, incompleteCycleCharge, isBillCycle, periodStart, periodsOnBill, type BillClock } from "@/lib/bill-cycle";
 import { formatDate, formatInr, isDate } from "@/lib/format";
 import { invoiceTotals, plainTotals, showsGst, type BillLine, type InvoiceTotals } from "@/lib/tax";
 
@@ -422,7 +422,19 @@ export type BillPerson = {
   installation_date?: string;
   renew_date?: string;
   bill_day?: number;
+  /** Where the open bill starts, when that is not one cycle before its due date. */
+  bill_from?: string;
+  /** The main plans before this one, as JSON. See `PlanPart`. */
+  plan_parts?: string;
 };
+
+/** A main plan that was in use up to `to`, with its price for one `cycle`. */
+export type PlanPart = { to: string; planId: number; name: string; amount: number; cycle: string; taxIncluded: boolean; taxPercent: number };
+
+/** Oldest first. */
+export function readPlanParts(saved = ""): PlanPart[] {
+  return saved ? (JSON.parse(saved) as PlanPart[]) : [];
+}
 
 export type StoredExtraPlan = {
   plan_id?: number;
@@ -446,13 +458,14 @@ export function extraPlanAmount(plan: Pick<StoredExtraPlan, "price" | "amount" |
   return plan.amount && plan.amount > 0 ? plan.amount : cycleAmount(plan.price, plan.bill_cycle);
 }
 
-export function billClock(person: { renew_date?: string; plan_cycle?: string; bill_cycle: string; bill_day?: number }): BillClock {
-  return { renews: person.renew_date ?? "", cycle: person.plan_cycle || person.bill_cycle, day: person.bill_day };
+export function billClock(person: { renew_date?: string; plan_cycle?: string; bill_cycle: string; bill_day?: number; bill_from?: string }): BillClock {
+  return { renews: person.renew_date ?? "", cycle: person.plan_cycle || person.bill_cycle, day: person.bill_day, from: person.bill_from || undefined };
 }
 
-/** The days the open bill is for: one period of the main plan, up to the due date. */
-export function openPeriod(person: Pick<BillPerson, "installation_date" | "renew_date" | "plan_cycle" | "bill_cycle" | "bill_day">) {
+/** The days the open bill is for, up to the due date: one period of the main plan, unless its cycle was changed. */
+export function openPeriod(person: Pick<BillPerson, "installation_date" | "renew_date" | "plan_cycle" | "bill_cycle" | "bill_day" | "bill_from">): Period {
   const bill = billClock(person);
+  if (bill.from && bill.from < bill.renews) return { from: bill.from, to: bill.renews };
   return billedPeriod(person.installation_date ?? "", bill.renews, bill.cycle, bill.day);
 }
 
@@ -466,7 +479,10 @@ export function lineDay(person: { bill_day?: number }, line: OwnLine) {
 /** The days an extra plan or a recurring charge is billed for. A charge set to every bill has the bill's own period. */
 function linePeriod(person: BillPerson, line: OwnLine, periods: number) {
   const activated = line.activated_on || person.installation_date || "";
-  if (!line.bill_cycle) return openPeriod({ ...person, installation_date: activated });
+  if (!line.bill_cycle) {
+    const { from, to } = openPeriod({ ...person, installation_date: activated });
+    return { from: activated > from && activated < to ? activated : from, to };
+  }
   return billedPeriod(activated, line.renews_on || person.renew_date || "", line.bill_cycle, lineDay(person, line), periods);
 }
 
@@ -490,20 +506,44 @@ function periodName(name: string, cycle: string, periods: number) {
   return periods > 1 ? `${name} (${periods} × ${billCycleLabel(cycle).toLowerCase()})` : name;
 }
 
+/** The main plan on the open bill. A plan changed during the bill has a line for each plan, for the days it was in use. */
+export function mainPlanLines(person: BillPerson, name = person.plan_name): (ExtraPlanBill & { period: Period })[] {
+  const period = openPeriod(person);
+  const { cycle, day } = billClock(person);
+  const now = { planId: person.plan_id ?? 0, name, amount: mainPlanAmount(person), cycle, taxIncluded: person.plan_tax_included !== 0, taxPercent: person.plan_tax_percent };
+  const used: { plan: Omit<PlanPart, "to">; from: string; to: string }[] = [];
+  let at = period.from;
+  for (const part of period.from ? readPlanParts(person.plan_parts) : []) {
+    if (part.to <= at || at >= period.to) continue;
+    const to = part.to < period.to ? part.to : period.to;
+    used.push({ plan: part, from: at, to });
+    at = to;
+  }
+  if (at < period.to || used.length === 0) used.push({ plan: now, from: at, to: period.to });
+  // A bill of one normal cycle is shared out by its own days, so the lines of one price add up to that price.
+  const normal = !period.from || openPeriod({ ...person, bill_from: "" }).from === period.from;
+  const share = ({ plan, from, to }: (typeof used)[number]) => {
+    if (normal && plan.cycle === cycle) return used.length === 1 ? 1 : daySpan(from, to) / daySpan(period.from, period.to);
+    return cyclesBetween(from, to, plan.cycle, day, to === period.to);
+  };
+  return used.map((item) => ({
+    planId: item.plan.planId,
+    planLine: item.plan.name,
+    planAmount: Math.round(item.plan.amount * share(item)),
+    planTaxIncluded: item.plan.taxIncluded,
+    planTaxPercent: item.plan.taxPercent,
+    period: { from: item.from, to: item.to },
+  }));
+}
+
 export function invoiceFor(
   person: BillPerson,
   charges: Parameters<typeof subscriberBill>[0]["charges"],
   extra?: { planLine?: string; discounts?: BillDiscount[]; extraPlans?: StoredExtraPlan[] },
 ) {
-  const planAmount = person.plan_frequency === "once" && person.plan_billed ? 0 : mainPlanAmount(person);
-  return subscriberBill({
-    planLine: extra?.planLine ?? person.plan_name,
-    planAmount,
-    planTaxIncluded: person.plan_tax_included !== 0,
-    planTaxPercent: person.plan_tax_percent,
-    planId: person.plan_id,
-    period: openPeriod(person),
-    extraPlans: (extra?.extraPlans ?? []).flatMap((plan) => {
+  const [main, ...rest] = mainPlanLines(person, extra?.planLine);
+  const billed = person.plan_frequency === "once" && person.plan_billed;
+  const extraPlans = (extra?.extraPlans ?? []).flatMap((plan) => {
       const periods = linePeriods(person, plan);
       if (periods === 0) return [];
       return {
@@ -514,7 +554,11 @@ export function invoiceFor(
         planTaxPercent: plan.tax_percent,
         period: linePeriod(person, plan, periods),
       };
-    }),
+    });
+  return subscriberBill({
+    ...main,
+    planAmount: billed ? 0 : main.planAmount,
+    extraPlans: [...(billed ? [] : rest), ...extraPlans],
     charges: charges.flatMap((charge) => {
       const periods = linePeriods(person, charge);
       if (periods === 0) return [];

@@ -268,6 +268,30 @@ function DisconnectPlan({ person, plan, cancelHref }: { person: Subscriber; plan
   );
 }
 
+/** What the browser needs to preview a plan change. A database row itself cannot be sent to it. */
+function mainPlanOf(person: Subscriber) {
+  return {
+    price: person.price,
+    plan_id: person.plan_id,
+    plan_name: person.plan_name,
+    plan_label: person.plan_label,
+    plan_amount: person.plan_amount,
+    plan_cycle: person.plan_cycle,
+    bill_cycle: person.bill_cycle,
+    plan_frequency: person.plan_frequency,
+    plan_billed: person.plan_billed,
+    plan_tax_included: person.plan_tax_included,
+    plan_tax_percent: person.plan_tax_percent,
+    invoice_tax_included: person.invoice_tax_included,
+    invoice_tax_percent: person.invoice_tax_percent,
+    installation_date: person.installation_date,
+    renew_date: person.renew_date,
+    bill_day: person.bill_day,
+    bill_from: person.bill_from,
+    plan_parts: person.plan_parts,
+  };
+}
+
 function LineLinks({ href, editing, label = "Edit" }: { href: string; editing: boolean; label?: string }) {
   return editing ? (
     <Link href={href.replace(/&line=[^&]+/, "")}>Close</Link>
@@ -572,6 +596,7 @@ export function SubscriberBilling({
                         activated={person.installation_date}
                         renewal={person.renew_date}
                         billDay={person.bill_day}
+                        main={mainPlanOf(person)}
                         amount={
                           <label className="field">
                             <span>Amount (₹)</span>

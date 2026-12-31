@@ -197,6 +197,7 @@ export function SubscriberForm({
                   </option>
                 ))}
               </select>
+              <small className="fine">A new plan is billed from today. Days before today stay on the old plan. To fix a wrong entry, use Change Plan under Active plans.</small>
             </label>
             <label className="field">
               <span>Line status</span>
