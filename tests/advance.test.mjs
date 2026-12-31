@@ -66,7 +66,7 @@ test("tax is counted once, on the receipt for the money and on the invoice for t
 });
 
 test("correcting the amount corrects the advance, unless a later bill has used it", () => {
-  assert.deepEqual(out.fixed, [[true, 0, 1000], [true, 0, 1000], [true, 500, 1500]]);
+  assert.deepEqual(out.fixed, [[true, 0, 1000], [false, 0, 1000], [true, 0, 800], [true, 500, 1500], [true, 2000, 3000]]);
   assert.equal(out.fixUsed, false);
   assert.equal(out.older, false);
   assert.equal(out.olderKept, 3);

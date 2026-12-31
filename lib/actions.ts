@@ -61,7 +61,7 @@ import {
   type BillClock,
   type BillCycle,
 } from "@/lib/bill-cycle";
-import { ADVANCE_METHOD, cleanGstin, gstAdded, gstMode, isGstin, isIndianState } from "@/lib/tax";
+import { cleanGstin, gstAdded, gstMode, isGstin, isIndianState } from "@/lib/tax";
 import { collectSubscriberPayment, orderPayable, promoOff, type UpgradeOrder } from "@/lib/checkout";
 import { readGatewayPayment, savedPaymentLine } from "@/lib/pay-instrument";
 import { RENEW_DAYS, deskTerm, dropDoubleFee, lateDeskFee, markUpgradePaid, nextDeskFeeDate, openInvoiceOrder, payDeskInvoice, syncDeskOverflow } from "@/lib/desk-billing";
@@ -71,16 +71,17 @@ import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
 import { asLeft, bringBack, giveUpFinalBill, leavingWindow, markLeft, undoLeft } from "@/lib/leaving";
 import { noteAddedOff, noteLineStatus, renewalAfterPayment } from "@/lib/off-days";
 import { changeLine, lineOwed, removeLine, type Settlement } from "@/lib/line-change";
+import { correctPayment } from "@/lib/payment-fix";
 import { planChange } from "@/lib/plan-change";
 import { postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/renewals";
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { billClock, blankChargeAmount, mainPlanAmount, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { backUpNow } from "@/lib/backup";
-import { applyPayment, cancelPayment, closeBill, correctedAdvance, keepPeriod, openBill, withReceived } from "@/lib/balance";
+import { applyPayment, cancelPayment, closeBill, keepPeriod, openBill, withReceived } from "@/lib/balance";
 import { doublePayment } from "@/lib/double-payment";
 import { closeCovered } from "@/lib/advance";
 import { claimCheck, settleClaim } from "@/lib/upi-claim";
-import { billingSnapshot, recordBillingChanges, recordPaymentChange, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
+import { billingSnapshot, recordBillingChanges, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
 import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { readPaymentWorkbook } from "@/lib/payment-book";
@@ -1537,45 +1538,15 @@ export async function updatePaymentDetails(formData: FormData) {
   const methods = ["UPI", "Card", "Net banking", "Cash", "Internet"];
   const back = `payment-${paymentId}`;
   if (!session.isOwner) billingGo(current.id, { tab: "payment", error: "Only the desk owner can change a recorded payment." });
-  const payment = one<{ id: number; amount: number; method: string; note: string; reference: string; kind: string; undo: string; advance: number; line_items: string }>(
-    "SELECT id, amount, method, note, reference, kind, undo, advance, line_items FROM payments WHERE id = ? AND customer_id = ?",
-    paymentId,
-    current.id,
-  );
-  if (!payment) billingGo(current.id, { tab: "payment", error: "That payment was not found on this account." });
-  if (payment.method === ADVANCE_METHOD) billingGo(current.id, { tab: "payment", error: "This bill was paid with money received earlier. Edit or cancel the payment that money came from." });
+  const was = one<{ method: string }>("SELECT method FROM payments WHERE id = ? AND customer_id = ?", paymentId, current.id)?.method;
   if (!Number.isInteger(amount) || amount <= 0) billingGo(current.id, { tab: "payment", line: back, error: "Enter the payment in whole rupees." });
-  if (!methods.includes(method) && method !== payment.method) billingGo(current.id, { tab: "payment", line: back, error: "Choose a payment method." });
+  if (!methods.includes(method) && method !== was) billingGo(current.id, { tab: "payment", line: back, error: "Choose a payment method." });
   if (note.length > 200) billingGo(current.id, { tab: "payment", line: back, error: "Keep the payment note short." });
-  const fields = [
-    { field: "Amount", from: formatInr(payment.amount), to: formatInr(amount) },
-    { field: "Method", from: payment.method, to: method },
-    { field: "Note", from: payment.note || "—", to: note || "—" },
-  ].filter((change) => change.from !== change.to);
-  if (fields.length === 0) billingGo(current.id, { tab: "payment", notice: "Nothing was changed on this payment." });
-  const corrected = correctedAdvance(current.id, payment, amount);
-  if (!corrected.ok) billingGo(current.id, { tab: "payment", line: back, error: corrected.error });
-  const db = getDb();
-  db.exec("BEGIN");
-  try {
-    run(
-      "UPDATE payments SET amount = ?, method = ?, note = ?, advance = ?, line_items = ?, receipt_snapshot = '' WHERE id = ? AND customer_id = ?",
-      amount,
-      method,
-      note,
-      corrected.advance,
-      corrected.lineItems,
-      paymentId,
-      current.id,
-    );
-    recordPaymentChange(current.id, session.name, payment.reference, "changed", fields);
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  const rest = readText(formData, "rest");
+  const result = correctPayment(current, paymentId, { amount, method, note }, rest === "due" || rest === "waived" ? rest : "", session.name);
+  if (!result.ok) billingGo(current.id, { tab: "payment", line: back, error: result.error });
   refresh();
-  billingGo(current.id, { tab: "payment", notice: `Payment updated. The renewal date is unchanged.${corrected.advance > 0 ? ` ${formatInr(corrected.advance)} is kept for later bills.` : ""}` });
+  billingGo(current.id, { tab: "payment", notice: result.notice });
 }
 
 export async function cancelRecordedPayment(formData: FormData) {

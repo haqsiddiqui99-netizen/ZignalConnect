@@ -1,12 +1,13 @@
 // Money above the bill, kept for later bills. Run by advance.test.mjs, which reads the JSON it prints.
 const { getDb, one, run } = await import("../lib/db.ts");
 const { addDays, addMonths, nowStamp, todayISO } = await import("../lib/format.ts");
-const { applyPayment, cancelPayment, closeBill, correctedAdvance, openBill } = await import("../lib/balance.ts");
+const { applyPayment, cancelPayment, closeBill, openBill } = await import("../lib/balance.ts");
 const { closeCovered, closeCoveredBills } = await import("../lib/advance.ts");
 const { listDues } = await import("../lib/dues.ts");
 const { expectedRevenue } = await import("../lib/expected-revenue.ts");
 const { cutUnpaidLines } = await import("../lib/promise-pay.ts");
 const { renewalAfterPayment } = await import("../lib/off-days.ts");
+const { correctPayment } = await import("../lib/payment-fix.ts");
 const { getSubscriber, getUpiClaim } = await import("../lib/queries.ts");
 const { incomeDocument } = await import("../lib/receipts.ts");
 const { closedInvoiceView } = await import("../lib/tax.ts");
@@ -107,8 +108,8 @@ out.taxedNext = { doc: doc(newest().id), invoice: closedInvoiceView(newest().lin
 // Correcting the amount.
 start();
 const wrong = pay(3000);
-const fix = (amount) => correctedAdvance(id, row(wrong), amount);
-out.fixed = [fix(1000), fix(800), fix(1500)].map((item) => [item.ok, item.advance, JSON.parse(item.lineItems).reduce((sum, line) => sum + line.amount, 0)]);
+const fix = (amount, rest = "") => correctPayment(person(), wrong, { amount, method: "Cash", note: "" }, rest, "Priya");
+out.fixed = [[1000], [800], [800, "waived"], [1500], [3000]].map((args) => [fix(...args).ok, row(wrong).advance, JSON.parse(row(wrong).line_items).reduce((sum, line) => sum + line.amount, 0)]);
 closeCoveredBills(out.months[0]);
 out.fixUsed = fix(1000).ok;
 // A newer real payment closed a bill, so the old one stays.

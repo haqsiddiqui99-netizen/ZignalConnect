@@ -156,7 +156,11 @@ export function addGstLines(base: number, label: string) {
 }
 
 /** A line of a bill. A tax line also keeps its rate and what it was worked out on, so a closed invoice shows the same tax. A part payment keeps the tax inside it in `taxes`. */
-export type BillLine = { description: string; amount: number; gst?: { rate: number; taxable: number }; taxes?: InvoiceTotals["taxes"] };
+export type BillLine = { description: string; amount: number; gst?: { rate: number; taxable: number }; taxes?: InvoiceTotals["taxes"];
+  /** After a correction: rupees the bill still needed from this part payment, and the charge that asks for them on a later bill. */
+  short?: number;
+  charge?: number;
+};
 
 export type InvoiceTotals = {
   subtotal: number;
@@ -195,6 +199,10 @@ export const RECEIVED_EARLIER = "Part payments received earlier";
 
 /** The line for money above the bill. It waits for later bills, so it is not part of this one. */
 export const PAID_AHEAD = "Paid in advance for later bills";
+
+/** The lines that take off what a corrected payment did not bring in. */
+export const BALANCE_WAIVED = "Rest of the bill, waived";
+export const BALANCE_MOVED = "Rest of the bill, moved to a later one";
 
 /** The method on a ₹0 payment that closed a bill with money received earlier. */
 export const ADVANCE_METHOD = "Advance";

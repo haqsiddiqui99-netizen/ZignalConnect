@@ -44,21 +44,23 @@ export function payWith(lines: BillLine[], due: number, received: number, amount
   return { lineItems: JSON.stringify(withReceived(all, received - (advance - fresh))), advance };
 }
 
+/** The line of a part payment: its share of the bill's tax, at the bill's own rates, for the receipt. */
+export function partLine(open: Pick<ReturnType<typeof openBill>, "due" | "tax">, amount: number): BillLine {
+  const share = open.due > 0 ? Math.min(1, amount / open.due) : 0;
+  return { description: "Part payment", amount, taxes: open.tax.taxes.map((tax) => ({ rate: tax.rate, cgst: paise(tax.cgst * share), sgst: paise(tax.sgst * share) })) };
+}
+
 /** What a payment of this amount does to the open bill. The lines of a closing payment add up to the bill less what came earlier. */
 export function applyPayment(person: BillPerson & { id: number }, amount: number) {
   const open = openBill(person);
   if (amount < open.balance) {
-    // Its share of the bill's tax, at the bill's own rates, for the receipt.
-    const share = amount / open.due;
-    const taxes = open.tax.taxes.map((tax) => ({ rate: tax.rate, cgst: paise(tax.cgst * share), sgst: paise(tax.sgst * share) }));
-    const part: BillLine = { description: "Part payment", amount, taxes };
-    return { kind: "partial" as const, lineItems: JSON.stringify([part]), advance: 0, balance: open.balance - amount };
+    return { kind: "partial" as const, lineItems: JSON.stringify([partLine(open, amount)]), advance: 0, balance: open.balance - amount };
   }
   return { kind: "full" as const, ...payWith(open.lines, open.due, open.partPaid, amount), balance: 0 };
 }
 
 /** What closing a bill changed. `lines` are plans and charges whose renewal moved, with the dates before and after. */
-type Undo = {
+export type Undo = {
   renewDate: string;
   promiseOn: string;
   promiseWasDown: number;
@@ -143,31 +145,7 @@ export function closeBill(
   run("UPDATE payments SET undo = ?, advance = ? WHERE id = ?", JSON.stringify(undo), advance, paymentId);
 }
 
-/** What a corrected amount does to the money a full payment kept for later bills. */
-export function correctedAdvance(
-  customerId: number,
-  payment: { id: number; amount: number; kind: string; undo: string; advance: number; line_items: string },
-  amount: number,
-): { ok: true; advance: number; lineItems: string } | { ok: false; error: string } {
-  const same = { ok: true as const, advance: payment.advance, lineItems: payment.line_items };
-  // Payments from before `undo` was kept did not always list every line, so there is nothing sure to compare with.
-  if (amount === payment.amount || payment.kind !== "full" || !payment.undo) return same;
-  if (payment.id !== lastFullPayment(customerId)) {
-    if (payment.advance === 0) return same;
-    return { ok: false, error: "The extra money from this payment is already used on a later bill. Cancel this payment, then record it again with the right amount." };
-  }
-  const lines = JSON.parse(payment.line_items || "[]") as BillLine[];
-  const bill = lines.filter((line) => line.description !== PAID_AHEAD);
-  const wasFresh = lines.reduce((sum, line) => sum + line.amount, 0) - bill.reduce((sum, line) => sum + line.amount, 0);
-  const fresh = Math.max(0, amount - bill.reduce((sum, line) => sum + line.amount, 0));
-  return {
-    ok: true,
-    advance: payment.advance - wasFresh + fresh,
-    lineItems: JSON.stringify(fresh > 0 ? [...bill, { description: PAID_AHEAD, amount: fresh }] : bill),
-  };
-}
-
-function lastFullPayment(customerId: number) {
+export function lastFullPayment(customerId: number) {
   return one<{ id: number | null }>("SELECT MAX(id) AS id FROM payments WHERE customer_id = ? AND kind = 'full'", customerId)?.id ?? 0;
 }
 
@@ -252,33 +230,49 @@ function cancelOne(person: { id: number; renew_date: string }, providerId: numbe
       { field: "Reason", from: reason, to: "" },
     ]);
     if (undo) {
-      trackBilling(person.id, by, () => {
-        const promise = undo.promiseOn >= todayISO() ? undo.promiseOn : "";
-        run(
-          "UPDATE customers SET renew_date = ?, promise_on = ?, promise_was_down = ?, cut_for = '', off_days = ? WHERE id = ?",
-          undo.renewDate,
-          promise,
-          promise ? undo.promiseWasDown : 0,
-          undo.offDays ?? 0,
-          person.id,
-        );
-        if (undo.billDay) run("UPDATE customers SET bill_day = ? WHERE id = ?", undo.billDay, person.id);
-        // The plan can have another cycle by now, so the start of the bill is not worked out again.
-        if (undo.billFrom) run("UPDATE customers SET bill_from = ? WHERE id = ?", undo.billFrom, person.id);
-        if (undo.leftPaid !== undefined) run("UPDATE customers SET left_paid = ? WHERE id = ?", undo.leftPaid, person.id);
-        if (undo.planBilled) run("UPDATE customers SET plan_billed = 0 WHERE id = ?", person.id);
-        // A line edited since the payment keeps its new date.
-        for (const line of undo.lines) {
-          const moved = run(`UPDATE ${line.table} SET renews_on = ? WHERE id = ? AND customer_id = ? AND renews_on = ?`, line.from, line.id, person.id, line.to);
-          if (moved.changes && line.start) run(`UPDATE ${line.table} SET bill_from = ? WHERE id = ?`, line.start, line.id);
-          if (moved.changes && line.day) run(`UPDATE ${line.table} SET bill_day = ? WHERE id = ?`, line.day, line.id);
-        }
-        for (const id of undo.charges) run("UPDATE customer_charges SET billed = 0 WHERE id = ? AND customer_id = ?", id, person.id);
-        for (const id of undo.discounts) run("UPDATE customer_discounts SET billed = 0 WHERE id = ? AND customer_id = ? AND frequency = 'once'", id, person.id);
-      });
+      reopenBill(person.id, undo, by);
     }
   }
   return { ok: true, reopened: full, renewDate: undo?.renewDate ?? person.renew_date };
+}
+
+/** Puts a closed bill back as it was: its due date, promise, renewals, one-time charges and discounts. Call it inside a transaction. */
+export function reopenBill(customerId: number, undo: Undo, by: string) {
+  trackBilling(customerId, by, () => {
+    const promise = undo.promiseOn >= todayISO() ? undo.promiseOn : "";
+    run(
+      "UPDATE customers SET renew_date = ?, promise_on = ?, promise_was_down = ?, cut_for = '', off_days = ? WHERE id = ?",
+      undo.renewDate,
+      promise,
+      promise ? undo.promiseWasDown : 0,
+      undo.offDays ?? 0,
+      customerId,
+    );
+    if (undo.billDay) run("UPDATE customers SET bill_day = ? WHERE id = ?", undo.billDay, customerId);
+    // The plan can have another cycle by now, so the start of the bill is not worked out again.
+    if (undo.billFrom) run("UPDATE customers SET bill_from = ? WHERE id = ?", undo.billFrom, customerId);
+    if (undo.leftPaid !== undefined) run("UPDATE customers SET left_paid = ? WHERE id = ?", undo.leftPaid, customerId);
+    if (undo.planBilled) run("UPDATE customers SET plan_billed = 0 WHERE id = ?", customerId);
+    // A line edited since the payment keeps its new date.
+    for (const line of undo.lines) {
+      const moved = run(`UPDATE ${line.table} SET renews_on = ? WHERE id = ? AND customer_id = ? AND renews_on = ?`, line.from, line.id, customerId, line.to);
+      if (moved.changes && line.start) run(`UPDATE ${line.table} SET bill_from = ? WHERE id = ?`, line.start, line.id);
+      if (moved.changes && line.day) run(`UPDATE ${line.table} SET bill_day = ? WHERE id = ?`, line.day, line.id);
+    }
+    for (const id of undo.charges) run("UPDATE customer_charges SET billed = 0 WHERE id = ? AND customer_id = ?", id, customerId);
+    for (const id of undo.discounts) run("UPDATE customer_discounts SET billed = 0 WHERE id = ? AND customer_id = ? AND frequency = 'once'", id, customerId);
+    // The rest of a corrected part payment was asked for on a later bill. Its own bill is open again, and asks for it itself.
+    const parts = many<{ id: number; line_items: string }>(
+      "SELECT id, line_items FROM payments WHERE customer_id = ? AND kind = 'partial' AND id > ? AND line_items LIKE '%\"charge\":%'",
+      customerId,
+      lastFullPayment(customerId),
+    );
+    for (const part of parts) {
+      const lines = JSON.parse(part.line_items) as BillLine[];
+      for (const { charge } of lines) if (charge) run("DELETE FROM customer_charges WHERE id = ? AND customer_id = ?", charge, customerId);
+      run("UPDATE payments SET line_items = ? WHERE id = ?", JSON.stringify(lines.map(({ short: _short, charge: _charge, ...line }) => line)), part.id);
+    }
+  });
 }
 
 export function withReceived(lines: BillLine[], received: number): BillLine[] {

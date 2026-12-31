@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import {
   deleteCustomerCharge,
   deleteCustomerDiscount,
@@ -21,10 +21,12 @@ import { formatDate, formatInr, formatStamp, isDate, todayISO } from "@/lib/form
 import { closedInvoiceView, showsGst, type InvoiceTotals } from "@/lib/tax";
 import { lineOwed } from "@/lib/line-change";
 import { nextDueText } from "@/lib/off-days";
+import { correctionFor } from "@/lib/payment-fix";
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
 import type { CancelledPayment, CustomerCharge, CustomerDiscount, CustomerExtraPlan, Payment, Subscriber } from "@/lib/queries";
 import { KeepForm } from "@/components/keep-form";
 import { PlanTerm } from "@/components/plan-term";
+import { PaymentAmount } from "@/components/payment-amount";
 import { SubmitButton } from "@/components/submit-button";
 
 type PlanOption = { id: number; name: string; speed_mbps: number; price: number };
@@ -211,6 +213,15 @@ function PlanPicker({ plans, planId, customName }: { plans: PlanOption[]; planId
         <input name="plan_custom_name" maxLength={40} defaultValue={customName} placeholder="Only when Custom is selected" />
       </label>
     </>
+  );
+}
+
+function EditAmount({ person, payment, children }: { person: Subscriber; payment: Payment; children: ReactNode }) {
+  const fix = correctionFor(person, payment.id);
+  return (
+    <PaymentAmount amount={payment.amount} needed={fix?.needed ?? null} later={fix?.later ?? 0} reopens={fix?.way === "reopen"} bill={formatDate(payment.billed_to || payment.period_end)}>
+      {children}
+    </PaymentAmount>
   );
 }
 
@@ -876,7 +887,7 @@ export function SubscriberBilling({
         <h2>Payments</h2>
         <p className="fine">
           A payment is the billed invoice. {isOwner
-            ? "Editing the amount, method, or note updates the receipt and leaves the renewal date where it is. Cancelling takes the payment back and opens its bill again."
+            ? "Editing the amount, method, or note updates the receipt. If the bill needed more than the new amount, you choose whether the rest is still due. Cancelling takes the payment back and opens its bill again."
             : "Only the desk owner can edit or cancel a payment."}
         </p>
         {payments.length === 0 ? (
@@ -953,11 +964,7 @@ export function SubscriberBilling({
             <KeepForm key={payment.id} action={updatePaymentDetails} className="stack" style={{ marginTop: 16 }}>
               <input type="hidden" name="customer_id" value={person.id} />
               <input type="hidden" name="payment_id" value={payment.id} />
-              <div className="row-2">
-                <label className="field">
-                  <span>Amount (₹)</span>
-                  <input name="amount" type="number" min={1} step={1} required defaultValue={payment.amount} />
-                </label>
+              <EditAmount person={person} payment={payment}>
                 <label className="field">
                   <span>Method</span>
                   <select name="method" defaultValue={payment.method}>
@@ -969,7 +976,7 @@ export function SubscriberBilling({
                     {["UPI", "Card", "Net banking", "Cash", "Internet"].includes(payment.method) ? null : <option>{payment.method}</option>}
                   </select>
                 </label>
-              </div>
+              </EditAmount>
               <label className="field">
                 <span>Note</span>
                 <input name="note" maxLength={200} defaultValue={payment.note} />
