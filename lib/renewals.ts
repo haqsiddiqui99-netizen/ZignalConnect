@@ -3,7 +3,8 @@ import { closeCoveredBills } from "@/lib/advance";
 import { openBill } from "@/lib/balance";
 import { many, one, run } from "@/lib/db";
 import { ensureDeskCharges, nextDeskFeeDate } from "@/lib/desk-billing";
-import { listDues } from "@/lib/dues";
+import { listDues, type DueReminder, type DueRow } from "@/lib/dues";
+import { dueDates } from "@/lib/reminder-text";
 import { BILL_TERMS, CATALOG, allows, isBillTerm, isProductPlan, termQuote, type BillTerm, type ProductPlan } from "@/lib/entitlements";
 import { addDays, daysUntil, formatDate, formatInr, formatSpeed, isDate, nowStamp, reminderHours, todayISO } from "@/lib/format";
 import { mailConfigured, renewalMail, sendMail, sendMailBatch, type MailJob } from "@/lib/mail";
@@ -65,8 +66,20 @@ export function postOnboardingMessage(customerId: number, providerId: number) {
   );
 }
 
+/** The standard messages speak of one bill, so somebody with more gets these. */
+function severalBills(row: DueRow, remind: DueReminder) {
+  const list = ` This is for ${remind.dates.length} bills: ${dueDates(remind.dates)}.`;
+  if (remind.upcoming > 0) {
+    const date = formatDate(remind.dueOn);
+    const unpaid = row.dates.length === 1 ? `Your bill of ${dueDates(row.dates)}` : `${row.dates.length} bills (${dueDates(row.dates)})`;
+    const body = `${unpaid} for ${row.planName} ${row.dates.length === 1 ? "is" : "are"} unpaid: ${formatInr(row.balance)}. The next bill of ${formatInr(remind.upcoming)} is due on ${date}. Please pay ${formatInr(remind.balance)} in total by then to keep your connection running.`;
+    return { title: "Payment overdue, next bill in 3 days", body, list };
+  }
+  return { title: row.title, body: `${row.body}${remind.stage === "due" && row.cutsOff ? CUT_WARNING : ""}`, list };
+}
+
 /**
- * The automatic emails: 3 days before the due date, and on the day. Payments due decides who owes what, so a promise moves
+ * The automatic emails: 3 days before each due date, and on the day. Payments due decides who owes what, so a promise moves
  * the date, and nobody is asked to pay again while a UPI payment waits for the desk to confirm it.
  */
 export async function issueRenewalReminders(providerId: number, at = Date.now()) {
@@ -77,32 +90,33 @@ export async function issueRenewalReminders(providerId: number, at = Date.now())
   // First decide who is due a reminder, then send them all together. Sending one at a time made a big ISP wait minutes.
   const queue: Array<{ lineId: number; stage: string; cycleDate: string; title: string; body: string; email: string; job: MailJob }> = [];
   for (const row of listDues(providerId, provider.name)) {
-    if (row.hold || row.status === "disconnected") continue;
-    const stage = row.days === 3 ? "soon" : row.days === 0 ? "due" : null;
-    if (!stage) continue;
-    if (one("SELECT id FROM reminders WHERE customer_id = ? AND stage = ? AND cycle_date = ?", row.id, stage, row.dueOn)) continue;
+    const { remind } = row;
+    if (!remind) continue;
+    const { stage } = remind;
+    if (one("SELECT id FROM reminders WHERE customer_id = ? AND stage = ? AND cycle_date = ?", row.id, stage, remind.dueOn)) continue;
     const fields = {
       name: row.name,
       plan: row.planName,
-      date: formatDate(row.dueOn),
-      amount: formatInr(row.balance),
+      date: formatDate(remind.dueOn),
+      amount: formatInr(remind.balance),
       isp: provider.name,
     };
+    const several = remind.dates.length > 1 ? severalBills(row, remind) : null;
     const own = stage === "soon" ? provider.reminder_soon_body : provider.reminder_due_body;
     let template = own || (stage === "soon" ? REMINDER_DEFAULTS.soonBody : REMINDER_DEFAULTS.dueBody);
     // Saving the settings page keeps the standard message as the desk's own, so it is known by its words.
+    const standard = template === (stage === "soon" ? REMINDER_DEFAULTS.soonBody : REMINDER_DEFAULTS.dueBody);
     if (template === REMINDER_DEFAULTS.dueBody && !row.cutsOff) template = template.replace(CUT_WARNING, "");
-    const title = fillReminder(
-      (stage === "soon" ? provider.reminder_soon_title : provider.reminder_due_title) ||
-        (stage === "soon" ? REMINDER_DEFAULTS.soonTitle : REMINDER_DEFAULTS.dueTitle),
-      fields,
-    ).slice(0, 80);
-    const body = fillReminder(template, fields).slice(0, 400);
+    const standardTitle = stage === "soon" ? REMINDER_DEFAULTS.soonTitle : REMINDER_DEFAULTS.dueTitle;
+    const ownTitle = (stage === "soon" ? provider.reminder_soon_title : provider.reminder_due_title) || standardTitle;
+    const title = (several && ownTitle === standardTitle ? several.title : fillReminder(ownTitle, fields)).slice(0, 80);
+    // The desk's own words stay, with the bills after them, and there is always room for those.
+    const body = several ? (standard ? several.body : `${fillReminder(template, fields).slice(0, 400 - several.list.length)}${several.list}`).slice(0, 400) : fillReminder(template, fields).slice(0, 400);
     const mail = renewalMail({ ispName: provider.name, signoff: provider.name, title, body });
     queue.push({
       lineId: row.id,
       stage,
-      cycleDate: row.dueOn,
+      cycleDate: remind.dueOn,
       title,
       body,
       email: row.email,

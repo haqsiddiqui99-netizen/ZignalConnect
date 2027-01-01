@@ -84,12 +84,21 @@ export async function sendWhatsAppReminders(jobs: WhatsAppJob[]): Promise<WhatsA
   return result;
 }
 
-/** The daily run for a desk that turned it on: 3 days before the due date, and on the day. */
+/** The daily run for a desk that turned it on: 3 days before each due date, and on the day. */
 export async function issueWhatsAppReminders(provider: { id: number; name: string; whatsapp_auto: number }, now = new Date()): Promise<WhatsAppRun> {
   if (!provider.whatsapp_auto || !whatsAppRemindersReady() || !reminderHours(now.getTime())) return { sent: 0, skipped: 0, failed: 0, detail: "" };
   const jobs = listDues(provider.id, provider.name)
-    .filter((row) => row.whatsappLink && row.status !== "disconnected" && (row.days === 3 || row.days === 0))
-    .map((row) => ({ ...dueJob(row, provider.name), stage: row.days === 3 ? "wa_soon" : "wa_due", cycleDate: row.dueOn }));
+    .filter((row) => row.whatsappLink)
+    .flatMap((row) => {
+      const { remind } = row;
+      if (!remind) return [];
+      const job = dueJob(row, provider.name);
+      if (remind.upcoming > 0) {
+        const overdue = row.dates.length;
+        job.values = whatsAppReminderValues({ name: row.name, isp: provider.name, balance: remind.balance, plan: row.planName, dueOn: remind.dueOn, bills: remind.dates.length, overdue });
+      }
+      return [{ ...job, stage: `wa_${remind.stage}`, cycleDate: remind.dueOn }];
+    });
   return sendWhatsAppReminders(jobs);
 }
 

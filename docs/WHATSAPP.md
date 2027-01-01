@@ -70,6 +70,6 @@ In the Meta app open WhatsApp, Configuration:
 ## Good to know
 
 - Automatic messages can only use approved wording, so a custom message still opens in your own WhatsApp.
-- Each person gets at most one automatic WhatsApp a day. The daily run goes 3 days before the due date and on the due date, between 9 am and 8 pm India time.
+- Each person gets at most one automatic WhatsApp a day. The daily run goes 3 days before each due date and on the due date, between 9 am and 8 pm India time. Somebody with earlier unpaid bills gets it for every new bill too, with the total.
 - WhatsApp requires that people agreed to be messaged. Ask when you take the mobile number, and turn off "Send payment reminder" for anyone who objects.
 - New numbers have a daily limit on how many people they can message. Meta raises it with good use.

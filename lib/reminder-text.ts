@@ -59,10 +59,11 @@ Due date: {{5}}
 Please pay to keep your internet connection running. If you have already paid, please ignore this message.`;
 
 /** The five values for the approved reminder, in order. WhatsApp refuses a value with a line break or an empty one. */
-export function whatsAppReminderValues(input: { name: string; isp: string; balance: number; plan: string; dueOn: string; bills?: number }) {
+export function whatsAppReminderValues(input: { name: string; isp: string; balance: number; plan: string; dueOn: string; bills?: number; overdue?: number }) {
   const days = daysUntil(input.dueOn);
   const date = formatDate(input.dueOn);
-  const due = days < 0 ? `${date} (overdue)` : days === 0 ? `${date} (today)` : date;
+  const late = input.overdue ? ` (${input.overdue === 1 ? "1 bill is" : `${input.overdue} bills are`} overdue)` : "";
+  const due = late ? `${date}${late}` : days < 0 ? `${date} (overdue)` : days === 0 ? `${date} (today)` : date;
   const amount = `${formatInr(input.balance)}${input.bills && input.bills > 1 ? ` for ${input.bills} unpaid bills` : ""}`;
   return [input.name, input.isp, amount, input.plan, due].map((value) => value.replace(/\s+/g, " ").trim().slice(0, 120) || "-");
 }

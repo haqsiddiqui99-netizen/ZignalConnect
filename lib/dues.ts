@@ -6,7 +6,7 @@ import {
   type Subscriber,
 } from "@/lib/queries";
 import { failedCut } from "@/lib/line-sync";
-import { owedOn } from "@/lib/owed";
+import { owedOn, type Account, type Owed } from "@/lib/owed";
 import { dueDates, whatsAppLink, whatsAppText } from "@/lib/reminder-text";
 
 export const DUE_AHEAD_DAYS = 7;
@@ -57,7 +57,40 @@ export type DueRow = {
   title: string;
   body: string;
   whatsappLink: string;
+  /** The automatic reminder for today, or null. */
+  remind: DueReminder | null;
 };
+
+/** One goes 3 days before each due date and one on the day, also for the later bills of somebody who is already behind. */
+export type DueReminder = {
+  stage: "soon" | "due";
+  /** The due date it is for. The same one never goes twice. */
+  dueOn: string;
+  /** What to pay in all by that date, and the due dates of the bills it is for. */
+  balance: number;
+  dates: string[];
+  /** A bill that is not due yet, for somebody who already has unpaid ones. */
+  upcoming: number;
+};
+
+/** The days before a due date when the first automatic reminder goes. */
+const SOON_DAYS = 3;
+
+function reminderToday(account: Account, owed: Owed, bill: { dueOn: string; days: number; dates: string[]; promised: boolean }, today: string): DueReminder | null {
+  const { person } = account;
+  if (person.status === "disconnected") return null;
+  const now = { dueOn: bill.dueOn, balance: owed.balance, dates: bill.dates, upcoming: 0 };
+  if (bill.days === SOON_DAYS) return { stage: "soon", ...now };
+  if (bill.days === 0) return { stage: "due", ...now };
+  // A promise covers all that is owed, and a final bill has none after it.
+  if (bill.days > 0 || bill.promised || person.left_on) return null;
+  if (bill.dates.at(-1) === today) return { stage: "due", ...now, dueOn: today };
+  if (owed.next !== addDays(today, SOON_DAYS)) return null;
+  const then = owedOn(account, owed.received, owed.next);
+  const upcoming = then.due - owed.due;
+  if (upcoming <= 0) return null;
+  return { stage: "soon", dueOn: owed.next, balance: then.balance, dates: [...bill.dates, owed.next], upcoming };
+}
 
 export function isDueView(value: string | undefined): value is DueView {
   return DUE_VIEWS.some((item) => item.value === value);
@@ -176,6 +209,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
       title: message.title,
       body: message.body,
       whatsappLink: hold ? "" : whatsAppLink(person.mobile, message.whatsapp),
+      remind: hold ? null : reminderToday(account, owed, { dueOn, days, dates, promised }, today),
     });
   }
   return rows.sort((a, b) => a.dueOn.localeCompare(b.dueOn) || a.name.localeCompare(b.name));
