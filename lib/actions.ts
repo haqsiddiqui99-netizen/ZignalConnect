@@ -80,6 +80,7 @@ import { backUpNow } from "@/lib/backup";
 import { applyPayment, cancelPayment, closeBill, keepPeriod, openBill, payWith } from "@/lib/balance";
 import { doublePayment } from "@/lib/double-payment";
 import { closeCovered, closeDue } from "@/lib/advance";
+import { checkPromo } from "@/lib/promo";
 import { owedBy } from "@/lib/owed";
 import { claimCheck, settleClaim } from "@/lib/upi-claim";
 import { billingSnapshot, recordBillingChanges, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
@@ -87,7 +88,7 @@ import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, reco
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { readPaymentWorkbook } from "@/lib/payment-book";
 import { importPaymentRows, recordHeld, referenceUsed, skipHeld } from "@/lib/payment-import";
-import { accountCategoryFromImport, collectOptions, findCataloguePromo, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, listCustomerCharges, listCustomerExtraPlans, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, lineNameOwner, maskAccount, listOpenDesks, listCustomerDiscounts, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
+import { accountCategoryFromImport, collectOptions, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, listCustomerCharges, listCustomerExtraPlans, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, lineNameOwner, maskAccount, listOpenDesks, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
 import { isValidUserId, normalizeUserId, USER_ID_RULE } from "@/lib/user-id";
 import { SUPPORT_STATUSES, supportIsFinished } from "@/lib/support";
 
@@ -1838,6 +1839,14 @@ export async function payBill(formData: FormData) {
   if (!current) go("/subscriber", { error: "No service line is linked to this login." });
 
   const promoCode = readText(formData, "promo");
+  const bill = subscriberBill(session.providerId, current, promoCode);
+  if (bill.payable === 0) {
+    // A promo covers the whole bill, so there is no money to collect or to check.
+    if (one("SELECT id FROM upi_claims WHERE customer_id = ? AND status = 'pending'", current.id)) {
+      go("/subscriber/pay", { error: "A UPI payment is already waiting for your provider." });
+    }
+    return finishSubscriberBill(session.providerId, current, bill, { method: "Promo", note: "Paid from the subscriber portal" });
+  }
   const instrument = readGatewayPayment(formData);
   if (!instrument.ok) go("/subscriber/pay", { promo: promoCode, error: instrument.error });
   if (instrument.payment.method === "Auto-pay") {
@@ -1848,59 +1857,54 @@ export async function payBill(formData: FormData) {
     go("/subscriber/pay", { promo: promoCode, error: "Card and net banking are not on for this connection yet." });
   }
 
-  const bill = subscriberBill(session.providerId, current, promoCode);
-  const note = [payment.detail ? `Payer reference: ${payment.detail}` : "Paid from the subscriber portal", bill.promoName ? `Promo ${bill.promoName}` : ""]
-    .filter(Boolean)
-    .join(". ");
+  const result = collectSubscriberPayment(current.id, { ...payment, amount: bill.payable });
+  if (!result.ok) go("/subscriber/pay", { promo: bill.promoName, notice: "gateway" });
+  return finishSubscriberBill(session.providerId, current, bill, {
+    method: payment.method,
+    note: payment.detail ? `Payer reference: ${payment.detail}` : "Paid from the subscriber portal",
+  });
+}
 
-  if (bill.payable > 0) {
-    const result = collectSubscriberPayment(current.id, { ...payment, amount: bill.payable });
-    if (!result.ok) go("/subscriber/pay", { promo: bill.promoName, notice: "gateway" });
-  }
-
+async function finishSubscriberBill(providerId: number, current: BillableSubscriber, bill: ReturnType<typeof subscriberBill>, paid: { method: string; note: string }): Promise<never> {
   const paymentId = settleSubscriberBill(current, {
     amount: bill.payable,
-    method: bill.payable === 0 ? "Promo" : payment.method,
+    method: paid.method,
     reference: makeRef(),
-    note,
+    note: [paid.note, bill.promoName ? `Promo ${bill.promoName}` : ""].filter(Boolean).join(". "),
     lineItems: bill.lineItems,
     advance: bill.advance,
+    promoId: bill.promoId,
   });
-  closeDue(current.id, session.providerId, "Closed by the payment");
+  closeDue(current.id, providerId, "Closed by the payment");
 
-  if (current.status !== "active" && !current.left_on) await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true });
+  if (current.status !== "active" && !current.left_on) await syncNetworkLine(providerId, current, true, { quietIfIdle: true });
   refresh();
   go(`/subscriber/receipt/${paymentId}`);
 }
 
 type BillableSubscriber = NonNullable<ReturnType<typeof getSubscriberByUserId>>;
 
-function subscriberBill(providerId: number, current: BillableSubscriber, promoCode: string) {
+function subscriberBill(providerId: number, current: BillableSubscriber, promoCode: string, paidAlready = "") {
   const { open: built, balance } = owedBy(current);
-  const { due, discounts } = built;
+  const { due } = built;
   if (balance <= 0) go("/subscriber/pay", { error: "Nothing is due on this line." });
   let promoName = "";
+  let promoId = 0;
   let off = 0;
   if (promoCode) {
-    const promo = findCataloguePromo(providerId, promoCode);
-    if (!promo || (promo.mode !== "amount" && promo.mode !== "percent")) {
-      go("/subscriber/pay", { error: "That promo code is not on this connection." });
-    }
-    if (discounts.some((discount) => discount.name.toLowerCase() === promo.name.toLowerCase())) {
-      go("/subscriber/pay", { error: "That promo is already on this bill." });
-    }
-    promoName = promo.name;
     // A promo is for one bill, the oldest.
-    off = Math.min(built.balance, promoOff(due, promo.mode, promo.value));
+    const promo = checkPromo(current, providerId, promoCode, built);
+    if (!promo.ok) go("/subscriber/pay", { error: `${promo.error}${paidAlready}` });
+    ({ name: promoName, id: promoId, off } = promo);
   }
   const lines = off > 0 ? [...built.lines, { description: `${promoName} promo`, amount: -off }] : built.lines;
   const payable = balance - off;
-  return { payable, promoName, ...payWith(lines, due - off, built.partPaid, payable) };
+  return { payable, promoName, promoId, ...payWith(lines, due - off, built.partPaid, payable) };
 }
 
 function settleSubscriberBill(
   current: BillableSubscriber,
-  input: { amount: number; method: string; reference: string; note: string; lineItems: string; advance: number },
+  input: { amount: number; method: string; reference: string; note: string; lineItems: string; advance: number; promoId: number },
 ) {
   const today = todayISO();
   const periodEnd = renewalAfterPayment(current, today);
@@ -1911,8 +1915,8 @@ function settleSubscriberBill(
   try {
     const inserted = run(
       `INSERT INTO payments
-        (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'full', ?)`,
+        (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items, promo_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'full', ?, ?)`,
       current.id,
       input.amount,
       input.method,
@@ -1922,6 +1926,7 @@ function settleSubscriberBill(
       periodEnd,
       input.note,
       input.lineItems,
+      input.promoId,
     );
     paymentId = Number(inserted.lastInsertRowid);
     closeBill(current, today, periodEnd, paymentId, input.advance);
@@ -1954,17 +1959,18 @@ export async function sendUpiPayment(formData: FormData) {
   if (referenceUsed(session.providerId, utr)) {
     go("/subscriber/pay", { promo: promoCode, error: "Your provider has already recorded that UPI reference. Look under your receipts, or ask them." });
   }
-  const bill = subscriberBill(session.providerId, current, promoCode);
-  if (bill.payable <= 0) go("/subscriber/pay", { error: "Nothing is due on this line." });
+  const bill = subscriberBill(session.providerId, current, promoCode, ` If you have already paid, call ${session.brandName} with UPI reference ${utr}.`);
+  if (bill.payable <= 0) go("/subscriber/pay", { promo: promoCode, error: "Nothing is left to pay with this promo, so no UPI payment is needed." });
   run(
-    `INSERT INTO upi_claims (provider_id, customer_id, amount, utr, line_items, promo_name, renew_date, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+    `INSERT INTO upi_claims (provider_id, customer_id, amount, utr, line_items, promo_name, promo_id, renew_date, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
     session.providerId,
     current.id,
     bill.payable,
     utr,
     bill.lineItems,
     bill.promoName,
+    bill.promoId,
     current.renew_date,
     nowStamp(),
   );
@@ -3136,6 +3142,7 @@ export async function saveDiscountCatalogue(formData: FormData) {
   const frequency = oneTime ? "once" : readText(formData, "frequency");
   const mode = readText(formData, "mode");
   const value = Number(formData.get("value"));
+  const online = readText(formData, "online") === "1" ? 1 : 0;
   let code = (readText(formData, "code") || "").toUpperCase();
   const planId = applies.startsWith("plan:") ? Number(applies.slice(5)) : 0;
   if (name.length < 2 || name.length > 40) go("/provider/plans", { ...back, error: "Name the promo or discount in a few words." });
@@ -3160,6 +3167,9 @@ export async function saveDiscountCatalogue(formData: FormData) {
     id,
   );
   if (clash) go("/provider/plans", { ...back, error: "A promo or discount with that name already exists." });
+  if (online && one("SELECT id FROM discount_catalogue WHERE provider_id = ? AND lower(name) = lower(?) AND online = 1 AND id != ?", session.providerId, name, id)) {
+    go("/provider/plans", { ...back, error: "Subscribers can already use a promo code with that name. Capital letters make no difference." });
+  }
   if (!code) {
     code = nextFreeCatalogueCode(session.providerId, "DSC");
   } else if (!/^DSC\d{3,}$/.test(code)) {
@@ -3173,19 +3183,20 @@ export async function saveDiscountCatalogue(formData: FormData) {
       go("/provider/plans", { tab: "discount", error: "That promo or discount was not found." });
     }
     run(
-      "UPDATE discount_catalogue SET name = ?, applies_to = ?, frequency = ?, mode = ?, value = ?, code = ? WHERE id = ? AND provider_id = ?",
+      "UPDATE discount_catalogue SET name = ?, applies_to = ?, frequency = ?, mode = ?, value = ?, code = ?, online = ? WHERE id = ? AND provider_id = ?",
       name,
       applies,
       frequency,
       mode,
       value,
       code,
+      online,
       id,
       session.providerId,
     );
   } else {
     run(
-      "INSERT INTO discount_catalogue (provider_id, name, applies_to, frequency, mode, value, code) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO discount_catalogue (provider_id, name, applies_to, frequency, mode, value, code, online) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       session.providerId,
       name,
       applies,
@@ -3193,6 +3204,7 @@ export async function saveDiscountCatalogue(formData: FormData) {
       mode,
       value,
       code,
+      online,
     );
   }
   refresh();
@@ -3637,12 +3649,8 @@ export async function applySubscriberPromo(formData: FormData) {
   if (!allows(session.productPlan, "onlinePay")) go("/subscriber/pay", { error: "Online renewal is not on this desk plan. Pay the office for now." });
   const current = getSubscriberByUserId(session.uid);
   if (!current) go("/subscriber", { error: "No service line is linked to this login." });
-  const promo = findCataloguePromo(session.providerId, readText(formData, "promo"));
-  if (!promo || (promo.mode !== "amount" && promo.mode !== "percent")) {
-    go("/subscriber/pay", { error: "That promo code is not on this connection." });
-  }
-  const already = listCustomerDiscounts(current.id).some((discount) => discount.name.toLowerCase() === promo.name.toLowerCase());
-  if (already) go("/subscriber/pay", { error: "That promo is already on this bill." });
+  const promo = checkPromo(current, session.providerId, readText(formData, "promo"), openBill(current));
+  if (!promo.ok) go("/subscriber/pay", { error: promo.error });
   go("/subscriber/pay", { promo: promo.name, notice: `Promo ${promo.name} is ready on this payment.` });
 }
 

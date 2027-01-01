@@ -31,7 +31,7 @@ function promoValue(claim: UpiClaim) {
 export function claimCheck(person: Person, claim: UpiClaim) {
   const { open: bill, due, received, bills } = owedBy(person);
   const promo = promoValue(claim);
-  return { bill, promo, renewed: person.renew_date !== claim.renew_date, bills: bills.length, gap: due - promo - received - claim.amount, billGap: bill.due - promo - received - claim.amount };
+  return { bill, promo, owed: Math.max(0, due - received), renewed: person.renew_date !== claim.renew_date, bills: bills.length, gap: due - promo - received - claim.amount, billGap: bill.due - promo - received - claim.amount };
 }
 
 /** Records the payment and closes the claim together. When something is still due, it is a part payment and the bill stays open. */

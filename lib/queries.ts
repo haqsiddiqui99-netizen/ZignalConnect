@@ -486,6 +486,8 @@ export type DiscountCatalogueItem = {
   mode: string;
   value: number;
   code: string;
+  /** 1 when subscribers can type its name as a promo code on their payment page. */
+  online: number;
 };
 
 export function listChargeCatalogue(providerId: number) {
@@ -497,7 +499,7 @@ export function listChargeCatalogue(providerId: number) {
 
 export function listDiscountCatalogue(providerId: number) {
   return many<DiscountCatalogueItem>(
-    "SELECT id, name, applies_to, frequency, mode, value, code FROM discount_catalogue WHERE provider_id = ? ORDER BY name",
+    "SELECT id, name, applies_to, frequency, mode, value, code, online FROM discount_catalogue WHERE provider_id = ? ORDER BY name",
     providerId,
   );
 }
@@ -579,9 +581,10 @@ export function listPromoUses() {
   );
 }
 
+/** A discount that subscribers may use as a code. The others are only for the desk. */
 export function findCataloguePromo(providerId: number, code: string) {
   return one<DiscountCatalogueItem>(
-    "SELECT id, name, applies_to, frequency, mode, value FROM discount_catalogue WHERE provider_id = ? AND lower(name) = ?",
+    "SELECT id, name, applies_to, frequency, mode, value, code, online FROM discount_catalogue WHERE provider_id = ? AND lower(name) = ? AND online = 1",
     providerId,
     code.trim().toLowerCase(),
   );

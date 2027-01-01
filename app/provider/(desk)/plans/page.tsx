@@ -193,6 +193,17 @@ export default async function PlansPage({
                     <input name="value" type="number" min={1} required defaultValue={editingDiscount?.value ?? ""} placeholder="10" />
                   </label>
                 </div>
+                <label className="field">
+                  <span>Who can use it</span>
+                  <select name="online" defaultValue={editingDiscount?.online ? "1" : "0"}>
+                    <option value="0">Staff only, added to an account</option>
+                    <option value="1">Subscribers too, as a promo code</option>
+                  </select>
+                </label>
+                <p className="fine">
+                  As a promo code, subscribers type the name above on their payment page. Each subscriber can use it once, on one bill, and it takes off only
+                  what it applies to.
+                </p>
                 <SubmitButton pendingLabel={editingDiscount ? "Saving…" : "Adding…"}>
                   {editingDiscount ? "Save promo" : "Add promo"}
                 </SubmitButton>
@@ -340,6 +351,7 @@ export default async function PlansPage({
                     <th>Applies to</th>
                     <th>Frequency</th>
                     <th>Value</th>
+                    <th>Who can use it</th>
                     <th></th>
                   </tr>
                 </thead>
@@ -351,6 +363,7 @@ export default async function PlansPage({
                       <td>{appliesLabel(item.applies_to)}</td>
                       <td>{item.frequency === "once" ? "One time" : "Always with the internet plan"}</td>
                       <td>{item.mode === "percent" ? `${item.value}%` : formatInr(item.value)}</td>
+                      <td>{item.online ? "Subscribers, as a promo code" : "Staff only"}</td>
                       <td>
                         <Link href={`/provider/plans?tab=discount&edit=${item.id}`}>Edit</Link>
                       </td>

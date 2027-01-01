@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 25;
+const SCHEMA = 26;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -1682,6 +1682,16 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
       UNIQUE (provider_id, name)
     );
   `);
+  // Off for every discount that was already there: only the ISP can say which ones subscribers may use as a code.
+  if (!columnNames(db, "discount_catalogue").has("online")) {
+    db.exec("ALTER TABLE discount_catalogue ADD COLUMN online INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!columnNames(db, "upi_claims").has("promo_id")) {
+    db.exec("ALTER TABLE upi_claims ADD COLUMN promo_id INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!columnNames(db, "payments").has("promo_id")) {
+    db.exec("ALTER TABLE payments ADD COLUMN promo_id INTEGER NOT NULL DEFAULT 0");
+  }
   // Every desk page filters users by provider and counts customers by plan. These keep that fast on a big book.
   // rate_hits holds recent sign-in, reset and signup attempts (see lib/rate-limit.ts).
   db.exec(`

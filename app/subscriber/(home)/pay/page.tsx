@@ -8,15 +8,14 @@ import { AddPromo } from "@/components/add-promo";
 import { PayMethods } from "@/components/pay-methods";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
-import { promoOff } from "@/lib/checkout";
 import { allows } from "@/lib/entitlements";
 import { billCycleLabel } from "@/lib/bill-cycle";
 import { owedBy } from "@/lib/owed";
+import { checkPromo } from "@/lib/promo";
 import { billTaxNote } from "@/lib/charges";
 import { connectionId, formatDate, formatInr, formatSpeed, formatStamp, todayISO } from "@/lib/format";
 import {
   collectOptions,
-  findCataloguePromo,
   getProvider,
   getSubscriberByUserId,
   latestUpiClaim,
@@ -48,13 +47,11 @@ export default async function PayPage({
   const ways = collectOptions(provider);
   const owed = owedBy(person);
   const bill = owed.open;
-  const { discounts } = bill;
   // Everything that is due by now. A promo is for one bill, the oldest.
   const { due, balance, bills } = owed;
-  const promo = query.promo ? findCataloguePromo(session.providerId, query.promo) : undefined;
-  const promoMode = promo?.mode === "percent" || promo?.mode === "amount" ? promo.mode : undefined;
-  const already = promo ? discounts.some((discount) => discount.name.toLowerCase() === promo.name.toLowerCase()) : false;
-  const off = promo && promoMode && !already ? Math.min(bill.balance, promoOff(bill.due, promoMode, promo.value)) : 0;
+  const checked = query.promo ? checkPromo(person, session.providerId, query.promo, bill) : null;
+  const promo = checked?.ok ? checked : null;
+  const off = promo?.off ?? 0;
   const payable = balance - off;
   const nextDate = owed.next;
   const notice =
@@ -70,7 +67,7 @@ export default async function PayPage({
   const refused = sameBill && claim.status === "rejected" ? claim : undefined;
   const payee = provider?.collect_payee || session.brandName;
   const link =
-    showUpi && provider && !waiting
+    showUpi && payable > 0 && provider && !waiting
       ? upiLink({ upi: provider.collect_upi, payee, amount: payable, note: `${session.brandName} ${connectionId(person.id)}` })
       : "";
   const qr = link ? await QRCode.toString(link, { type: "svg", margin: 1, width: 196, color: { dark: "#14261e", light: "#ffffff" } }) : "";
@@ -115,7 +112,19 @@ export default async function PayPage({
             {bills.length > 1 ? ` Bills due: ${bills.map((item) => `${formatDate(item.dueOn)} ${formatInr(item.due)}`).join("; ")}.` : bill.lines.length > 1 ? ` This bill: ${bill.lines.map((line) => `${line.description} ${formatInr(line.amount)}`).join("; ")}.` : ""}
             {billTaxNote(bill.tax)}
           </p>
-          {showGateway ? (
+          {online && payable === 0 && promo && !waiting ? (
+            <section className="pay-way">
+              <h2>Nothing left to pay</h2>
+              <p className="pay-note">{promo.name} covers this whole bill. Use it to close the bill now.</p>
+              <KeepForm action={payBill} className="pay-form">
+                <input type="hidden" name="promo" value={promo.name} />
+                <SubmitButton className="btn primary pay-submit" pendingLabel="Closing the bill…">
+                  Use {promo.name}
+                </SubmitButton>
+              </KeepForm>
+            </section>
+          ) : null}
+          {showGateway && payable > 0 ? (
             <KeepForm action={payBill} actions={{ promo: applySubscriberPromo }} className="pay-form">
               <PayMethods />
               <AddPromo code={off > 0 && promo ? promo.name : ""} />
@@ -133,7 +142,7 @@ export default async function PayPage({
               </p>
             </section>
           ) : null}
-          {showUpi && !waiting && provider ? (
+          {showUpi && payable > 0 && !waiting && provider ? (
             <section className="pay-way">
               <h2>Pay by UPI</h2>
               {refused ? (

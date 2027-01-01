@@ -199,12 +199,9 @@ export default async function AdminHome({
                     </td>
                     <td className="num">
                       {formatInr(claim.amount)}
-                      {claim.check ? <ClaimNote check={claim.check} /> : null}
+                      {claim.check ? <ClaimNote check={claim.check} promo={claim.promo_name} /> : null}
                     </td>
-                    <td>
-                      {claim.utr}
-                      {claim.promo_name ? <div className="fine">Promo {claim.promo_name}</div> : null}
-                    </td>
+                    <td>{claim.utr}</td>
                     <td>{formatStamp(claim.created_at)}</td>
                     <td>
                       <div className="claim-actions">
@@ -431,8 +428,21 @@ export default async function AdminHome({
   );
 }
 
+function ClaimNote({ check, promo }: { check: Parameters<typeof GapNote>[0]["check"] & { promo: number; owed: number }; promo: string }) {
+  return (
+    <>
+      {check.promo > 0 ? (
+        <div className="fine">
+          {check.renewed ? "" : `They owe ${formatInr(check.owed)}. `}Promo {promo} takes off {formatInr(check.promo)}.
+        </div>
+      ) : null}
+      <GapNote check={check} />
+    </>
+  );
+}
+
 /** Said only when the bill is not what the subscriber paid. */
-function ClaimNote({ check }: { check: { gap: number; billGap: number; renewed: boolean } }) {
+function GapNote({ check }: { check: { gap: number; billGap: number; renewed: boolean } }) {
   if (check.renewed) return <div className="fine">This bill was renewed after they paid.</div>;
   if (check.gap > 0) return <div className="fine">{check.billGap > 0 ? "This is less than the bill now." : "This closes the oldest bill."} {formatInr(check.gap)} will still be due.</div>;
   if (check.gap < 0) return <div className="fine">This is {formatInr(-check.gap)} more than they owe now. If you confirm, the extra is kept for later bills.</div>;
