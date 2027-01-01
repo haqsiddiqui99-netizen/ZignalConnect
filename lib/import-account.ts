@@ -2,15 +2,18 @@ import { billCycleFromImport, billCycleLabel, remindersFromImport } from "@/lib/
 import { run } from "@/lib/db";
 import { LINE_NAME, LINE_NAME_RULE } from "@/lib/line-link";
 import { accountCategoryFromImport, lineNameOwner, type Subscriber } from "@/lib/queries";
+import { stateFrom } from "@/lib/tax";
 
 /** What an Account row changes for someone already on the desk. */
 export type AccountUpdate = {
-  values: { name: string; mobile: string; address: string; city: string; pincode: string; area: string; line_name: string };
+  values: { name: string; mobile: string; address: string; city: string; state: string; pincode: string; area: string; line_name: string };
   /** In words, for the import report. */
   changed: string[];
   /** Columns that differ from the desk but are only changed on the subscriber's page. */
   kept: string[];
 };
+
+export const UNKNOWN_STATE = "Choose a state from the list, or leave it blank and the app finds it from the PIN code.";
 
 const yesNo = (value: number) => (value ? "Yes" : "No");
 
@@ -23,7 +26,7 @@ export function accountUpdate(person: Subscriber, providerId: number, cells: Rec
   const changed: string[] = [];
   const kept: string[] = [];
   const text = (key: string) => (cells[key] ?? "").trim();
-  const values = { name: person.name, mobile: person.mobile, address: person.address, city: person.city, pincode: person.pincode, area: person.area, line_name: person.line_name };
+  const values = { name: person.name, mobile: person.mobile, address: person.address, city: person.city, state: person.state, pincode: person.pincode, area: person.area, line_name: person.line_name };
   const take = (key: keyof typeof values, label: string, value: string, valid: boolean, error: string) => {
     if (!value || value === values[key]) return;
     if (!valid) {
@@ -40,6 +43,8 @@ export function accountUpdate(person: Subscriber, providerId: number, cells: Rec
   take("mobile", "Mobile", mobile, /^[6-9]\d{9}$/.test(mobile), "Mobile must be a 10-digit number.");
   take("address", "Address", text("address"), text("address").length >= 4, "Address is too short.");
   take("city", "City", text("city"), text("city").length >= 2, "City is too short.");
+  const state = stateFrom(text("state"));
+  take("state", "State", state || text("state"), state !== "", UNKNOWN_STATE);
   take("pincode", "PIN code", pincode, /^\d{6}$/.test(pincode), "PIN code must be 6 digits.");
   if (showArea) take("area", "Area", text("area").slice(0, 80), true, "");
   const owner = lineName && lineName !== person.line_name ? lineNameOwner(providerId, lineName, person.id) : undefined;
@@ -70,10 +75,11 @@ export function accountUpdate(person: Subscriber, providerId: number, cells: Rec
 export function saveAccountUpdate(person: Subscriber, { values }: AccountUpdate) {
   run("UPDATE users SET name = ? WHERE id = ?", values.name, person.user_id);
   run(
-    "UPDATE customers SET mobile = ?, address = ?, city = ?, pincode = ?, area = ?, line_name = ? WHERE id = ?",
+    "UPDATE customers SET mobile = ?, address = ?, city = ?, state = ?, pincode = ?, area = ?, line_name = ? WHERE id = ?",
     values.mobile,
     values.address,
     values.city,
+    values.state,
     values.pincode,
     values.area,
     values.line_name,

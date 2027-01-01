@@ -3,6 +3,7 @@ import { BILL_CYCLES } from "@/lib/bill-cycle";
 import { findSheet, readSheet, type SheetRow } from "@/lib/catalogue-book";
 import { TAX_PRESETS } from "@/lib/charges";
 import { ACCOUNT_CATEGORIES } from "@/lib/queries";
+import { INDIAN_STATES } from "@/lib/tax";
 
 export const USER_ID_HEADERS: Record<string, string> = {
   user_id: "userId",
@@ -23,6 +24,7 @@ const ACCOUNT_HEADERS: Record<string, string> = {
   pin: "pincode",
   "postal code": "pincode",
   city: "city",
+  state: "state",
   "account category": "accountCategory",
   category: "accountCategory",
   "installation date": "installation",
@@ -189,6 +191,7 @@ export async function customerWorkbook(catalogue: { plans: string[]; charges: st
     "PIN code",
     "address",
     "city",
+    "state",
     "account category",
     "Send payment reminder",
     "Disconnect on non pay",
@@ -200,7 +203,7 @@ export async function customerWorkbook(catalogue: { plans: string[]; charges: st
     "PPPoE username",
   ];
   account.addRow(accountColumns);
-  account.addRow(["Arjun Mehta", "amehta1", "arjun.mehta@mail.com", "9820091104", "400001", "14, Pali Hill Road", "Mumbai", "Residential", "Yes", "No", "2026-02-01", "ONT in the living room", "West", "Monthly", "Included", "arjun.mehta"]);
+  account.addRow(["Arjun Mehta", "amehta1", "arjun.mehta@mail.com", "9820091104", "400001", "14, Pali Hill Road", "Mumbai", "Maharashtra", "Residential", "Yes", "No", "2026-02-01", "ONT in the living room", "West", "Monthly", "Included", "arjun.mehta"]);
   styleSheet(account);
 
   const plans = workbook.addWorksheet("Internet plan");
@@ -229,7 +232,9 @@ export async function customerWorkbook(catalogue: { plans: string[]; charges: st
   const discountList = writeList(lists, 5, catalogue.discounts);
   const categoryList = writeList(lists, 6, [...ACCOUNT_CATEGORIES]);
   const taxList = writeList(lists, 7, ["Included", ...TAX_PRESETS.map((rate) => `${rate}%`)]);
+  const stateList = writeList(lists, 8, INDIAN_STATES);
 
+  dropdown(account, accountColumns.indexOf("state") + 1, stateList);
   dropdown(account, accountColumns.indexOf("account category") + 1, categoryList);
   dropdown(account, accountColumns.indexOf("Send payment reminder") + 1, reminderList);
   dropdown(account, accountColumns.indexOf("Disconnect on non pay") + 1, reminderList);

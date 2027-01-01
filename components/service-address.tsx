@@ -102,9 +102,10 @@ function PlaceFields({
   states,
   note,
   requiredPlace = true,
+  requiredState = requiredPlace,
   hint = true,
   countryChoices,
-}: ReturnType<typeof usePinPlace> & { requiredPlace?: boolean; hint?: boolean; countryChoices?: readonly string[] }) {
+}: ReturnType<typeof usePinPlace> & { requiredPlace?: boolean; requiredState?: boolean; hint?: boolean; countryChoices?: readonly string[] }) {
   const countries = countryChoices
     ? countryName && !countryChoices.includes(countryName)
       ? [countryName, ...countryChoices]
@@ -121,10 +122,10 @@ function PlaceFields({
         </label>
         <label className="field">
           <span>
-            State {requiredPlace ? <i className="req" aria-hidden="true">*</i> : null}
+            State {requiredState ? <i className="req" aria-hidden="true">*</i> : null}
           </span>
-          <select name="state" required={requiredPlace} value={stateName} onChange={(event) => setStateName(event.target.value)}>
-            <option value="">{requiredPlace ? "Select state" : "Not set"}</option>
+          <select name="state" required={requiredState} value={stateName} onChange={(event) => setStateName(event.target.value)}>
+            <option value="">{requiredState ? "Select state" : "Not set"}</option>
             {states.map((item) => (
               <option key={item}>{item}</option>
             ))}
@@ -159,6 +160,7 @@ export function ServiceAddressFields({
   pincode = "",
   state = "",
   country = "India",
+  stateLater = false,
 }: {
   mobile?: string;
   address?: string;
@@ -168,6 +170,8 @@ export function ServiceAddressFields({
   pincode?: string;
   state?: string;
   country?: string;
+  /** Somebody imported without a state: other changes can be saved before the state is known. */
+  stateLater?: boolean;
 }) {
   const place = usePinPlace(pincode, city, state, country);
 
@@ -225,7 +229,13 @@ export function ServiceAddressFields({
           defaultValue={address}
         />
       </label>
-      <PlaceFields {...place} hint={false} />
+      <PlaceFields
+        {...place}
+        requiredState={!stateLater}
+        hint={false}
+        note={place.note || (stateLater && !place.stateName ? "The state is missing. Choose it, or leave it and the app fills it in from the PIN code." : "")}
+      />
+      {stateLater ? null : <input type="hidden" name="state_shown" value="1" />}
     </>
   );
 }

@@ -1,6 +1,7 @@
 import { reportError } from "@/lib/alerts";
 import { runDailyBackup } from "@/lib/backup";
 import { runMorningReminders } from "@/lib/renewals";
+import { startStates } from "@/lib/pincode";
 import { startWelcomes } from "@/lib/welcome";
 
 const globalForJob = globalThis as { morningJob?: boolean };
@@ -18,6 +19,7 @@ export function startMorningJob() {
       }),
     );
     startWelcomes();
+    startStates();
     void runMorningReminders()
       .then(async (result) => {
         if (result.whatsapp.failed > 0) {

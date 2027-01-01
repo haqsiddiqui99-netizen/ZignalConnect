@@ -7,7 +7,6 @@ import { clearOperatorCode, confirmOperatorSecret, operatorCodeOn } from "@/lib/
 import { LOGIN_CODE_ENABLED, beginAppCode, beginLoginCode, checkLoginCode, dropLoginCode, replaceLoginCode } from "@/lib/login-code";
 import { normalizeDate, parsePlanCsv, wholeUnits } from "@/lib/csv";
 import crypto from "crypto";
-import { execFile } from "node:child_process";
 import { getDb, many, one, run } from "@/lib/db";
 import {
   allows,
@@ -61,11 +60,12 @@ import {
   type BillClock,
   type BillCycle,
 } from "@/lib/bill-cycle";
-import { cleanGstin, gstAdded, gstMode, isGstin, isIndianState } from "@/lib/tax";
+import { cleanGstin, gstAdded, gstMode, isGstin, isIndianState, stateFrom } from "@/lib/tax";
 import { collectSubscriberPayment, orderPayable, promoOff, type UpgradeOrder } from "@/lib/checkout";
 import { readGatewayPayment, savedPaymentLine } from "@/lib/pay-instrument";
 import { RENEW_DAYS, deskTerm, dropDoubleFee, lateDeskFee, markUpgradePaid, nextDeskFeeDate, openInvoiceOrder, payDeskInvoice, syncDeskOverflow } from "@/lib/desk-billing";
-import { accountUpdate, saveAccountUpdate } from "@/lib/import-account";
+import { UNKNOWN_STATE, accountUpdate, saveAccountUpdate } from "@/lib/import-account";
+import { findPincode, startStates } from "@/lib/pincode";
 import { MISS_LIMIT, hasBox, keepLineError, retryLines, setLine } from "@/lib/line-sync";
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
 import { asLeft, bringBack, giveUpFinalBill, leavingWindow, markLeft, undoLeft } from "@/lib/leaving";
@@ -330,7 +330,7 @@ function readSubscriberInput(
   formData: FormData,
   providerId: number,
   plan: ProductPlan,
-  options?: { defaultStatus?: LineStatus },
+  options?: { defaultStatus?: LineStatus; stateLater?: boolean },
 ): { ok: true; value: SubscriberInput } | { ok: false; error: string } {
   const name = readText(formData, "name");
   const email = readText(formData, "email").toLowerCase();
@@ -367,7 +367,7 @@ function readSubscriberInput(
   if (address.length < 4) return { ok: false, error: "Enter the service address." };
   if (!/^\d{6}$/.test(pincode)) return { ok: false, error: "Enter a 6-digit PIN code." };
   if (city.length < 2) return { ok: false, error: "Enter the city." };
-  if (state.length < 2 || state.length > 60) return { ok: false, error: "Enter the state." };
+  if (!(options?.stateLater && !state) && (state.length < 2 || state.length > 60)) return { ok: false, error: "Enter the state." };
   if (country.length < 2 || country.length > 40) return { ok: false, error: "Enter the country." };
   if (planToken === "__custom__") {
     if (planLabel.length < 2 || planLabel.length > 40) return { ok: false, error: "Name the custom internet plan in a few words." };
@@ -503,65 +503,6 @@ function insertCustomPlan(providerId: number, amount: number) {
     amount,
   );
   return Number(row.lastInsertRowid);
-}
-
-function readPinDirectory(pincode: string) {
-  const url = `https://api.postalpincode.in/pincode/${pincode}`;
-  const parse = (body: string) => JSON.parse(body) as {
-    Status?: string;
-    PostOffice?: { District?: string; State?: string; Country?: string; Name?: string }[] | null;
-  }[];
-  return fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) })
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return parse(await response.text());
-    })
-    .catch(
-      () =>
-        new Promise<ReturnType<typeof parse>>((resolve, reject) => {
-          if (process.platform !== "win32") {
-            reject(new Error("directory"));
-            return;
-          }
-          execFile(
-            "curl.exe",
-            ["-fsS", "--max-time", "20", url],
-            { windowsHide: true, maxBuffer: 2_000_000 },
-            (error, stdout) => {
-              if (error) reject(error);
-              else {
-                try {
-                  resolve(parse(stdout));
-                } catch (parseError) {
-                  reject(parseError);
-                }
-              }
-            },
-          );
-        }),
-    );
-}
-
-async function findPincode(pin: string) {
-  const pincode = pin.replace(/\s+/g, "");
-  if (!/^\d{6}$/.test(pincode)) return { ok: false as const, error: "Enter a 6-digit PIN code." };
-  try {
-    const payload = await readPinDirectory(pincode);
-    const offices = payload?.[0]?.Status === "Success" ? payload[0].PostOffice ?? [] : [];
-    const counts = new Map<string, { n: number; state: string; country: string }>();
-    for (const office of offices) {
-      const city = (office.District || office.Name || "").trim();
-      const state = (office.State || "").trim();
-      if (!city || !state) continue;
-      const current = counts.get(city);
-      counts.set(city, { n: (current?.n ?? 0) + 1, state: current?.state || state, country: current?.country || (office.Country || "").trim() || "India" });
-    }
-    const place = [...counts.entries()].sort((a, b) => b[1].n - a[1].n)[0];
-    if (!place) return { ok: false as const, error: "No place was found for this PIN code. Enter the city, state, and country." };
-    return { ok: true as const, city: place[0], state: place[1].state, country: place[1].country || "India" };
-  } catch {
-    return { ok: false as const, error: "The PIN code directory did not respond. Enter the city, state, and country." };
-  }
 }
 
 export async function lookupPincode(pin: string) {
@@ -739,7 +680,8 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
   const id = Number(formData.get("customer_id"));
   const current = getSubscriber(id, session.providerId);
   if (!current) go("/provider/subscriber", { error: "That subscriber was not found." });
-  const parsed = readSubscriberInput(formData, session.providerId, session.productPlan);
+  // Somebody imported without a state can still be corrected. The app fills the state in from the PIN code.
+  const parsed = readSubscriberInput(formData, session.providerId, session.productPlan, { stateLater: !readText(formData, "state_shown") });
   if (!parsed.ok) return { error: parsed.error };
   if (current.left_on && (parsed.value.planId !== current.plan_id || parsed.value.installationDate !== current.installation_date || parsed.value.status !== current.status)) {
     return { error: "This subscriber has left, so the plan, the dates and the line status cannot be changed. Bring them back first." };
@@ -751,6 +693,8 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
   }
   // The cycle comes with the main plan's price, so it is changed with Change Plan, not here.
   const input = { ...parsed.value, billCycle: current.bill_cycle };
+  // The app may have filled the state in while this form was open.
+  if (!input.state && input.pincode === current.pincode) input.state = current.state;
 
   const plan = one<{ name: string; price: number }>("SELECT name, price FROM plans WHERE id = ?", input.planId);
   const kept = input.planId === current.plan_id || !plan;
@@ -811,6 +755,7 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
     throw error;
   }
 
+  if (!input.state) startStates();
   // A wrong address is a common reason for a missing welcome email.
   if (input.email !== current.email && retryWelcomes({ userId: current.user_id }) > 0) startWelcomes();
   const changed = input.status !== current.status || input.lineName !== current.line_name;
@@ -2558,6 +2503,8 @@ export async function importCustomers(formData: FormData) {
       const address = (row.cells.address ?? "").trim();
       const city = (row.cells.city ?? "").trim();
       const pincode = (row.cells.pincode ?? "").replace(/\s+/g, "");
+      const typedState = (row.cells.state ?? "").trim();
+      const state = stateFrom(typedState);
       const notes = (row.cells.notes ?? "").trim();
       const area = (row.cells.area ?? "").trim();
       const billCycle = billCycleFromImport(row.cells.billCycle ?? "");
@@ -2604,6 +2551,7 @@ export async function importCustomers(formData: FormData) {
         if (!/^[6-9]\d{9}$/.test(mobile)) fail(row.line, `Account, row ${row.line}: Mobile must be a 10-digit number.`);
         if (address.length < 4 || city.length < 2) fail(row.line, `Account, row ${row.line}: Address and city are required.`);
         if (!/^\d{6}$/.test(pincode)) fail(row.line, `Account, row ${row.line}: PIN code must be 6 digits.`);
+        if (typedState && !state) fail(row.line, `Account, row ${row.line}: ${UNKNOWN_STATE}`);
         if (billCycle === "invalid") fail(row.line, `Account, row ${row.line}: Bill cycle must be weekly, bi-weekly, monthly, quarterly, bi-annual, or annual.`);
         if (reminders === "invalid") fail(row.line, `Account, row ${row.line}: Send payment reminder must be yes or no.`);
         if (accountCategory === "invalid") fail(row.line, `Account, row ${row.line}: Choose an account category from the list.`);
@@ -2807,15 +2755,16 @@ export async function importCustomers(formData: FormData) {
       );
       const customer = run(
         `INSERT INTO customers
-          (user_id, user_code, mobile, address, city, pincode, status, plan_id, renew_date, installation_date, notes, area, bill_cycle, reminders, account_category, disconnect_unpaid,
+          (user_id, user_code, mobile, address, city, pincode, state, country, status, plan_id, renew_date, installation_date, notes, area, bill_cycle, reminders, account_category, disconnect_unpaid,
            plan_frequency, plan_tax_included, plan_tax_percent, invoice_tax_included, invoice_tax_percent, plan_amount, plan_cycle, plan_label, line_name)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'recurring', ?, ?, ?, ?, ?, ?, '', ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'India', 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'recurring', ?, ?, ?, ?, ?, ?, '', ?)`,
         Number(user.lastInsertRowid),
         userId,
         mobile,
         address,
         city,
         pincode,
+        state,
         main.planId,
         renewDate,
         installationDate,
@@ -2912,6 +2861,7 @@ export async function importCustomers(formData: FormData) {
   }
   if (tellNetwork) await retryLines({ providerId: session.providerId });
   if (welcomes.length > 0) startWelcomes();
+  startStates();
   if (imported > 0) syncDeskOverflow(session.providerId);
   if (collectUpi) run("UPDATE providers SET collect_upi = ?, collect_payee = ? WHERE id = ?", collectUpi, collectPayee, session.providerId);
   refresh();

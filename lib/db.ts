@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 27;
+const SCHEMA = 28;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -1711,6 +1711,10 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
       problem TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_welcome_mails_open ON welcome_mails(sent_at, next_at);
+    CREATE TABLE IF NOT EXISTS unknown_pins (
+      pincode TEXT PRIMARY KEY,
+      asked_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS rate_hits (
       key TEXT NOT NULL,
       at INTEGER NOT NULL

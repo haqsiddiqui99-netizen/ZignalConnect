@@ -76,6 +76,28 @@ export function showsGst(gstin: string | null | undefined) {
   return gstin == null || (gstin !== "" && isGstin(gstin));
 }
 
+/** How the PIN code directory and older lists write some states. */
+const OTHER_STATE_NAMES: Record<string, string> = {
+  "andaman and nicobar": "Andaman and Nicobar Islands",
+  chattisgarh: "Chhattisgarh",
+  chhatisgarh: "Chhattisgarh",
+  "dadra and nagar haveli": "Dadra and Nagar Haveli and Daman and Diu",
+  "daman and diu": "Dadra and Nagar Haveli and Daman and Diu",
+  "new delhi": "Delhi",
+  "nct of delhi": "Delhi",
+  orissa: "Odisha",
+  pondicherry: "Puducherry",
+  tamilnadu: "Tamil Nadu",
+  telengana: "Telangana",
+  uttaranchal: "Uttarakhand",
+};
+
+/** The state as the app writes it, or nothing when it is not one. */
+export function stateFrom(text: string) {
+  const plain = text.toLowerCase().replace(/&/g, " and ").replace(/\s+/g, " ").trim();
+  return INDIAN_STATES.find((state) => state.toLowerCase() === plain) ?? OTHER_STATE_NAMES[plain] ?? "";
+}
+
 export function isIndianState(value: string) {
   return value === "" || INDIAN_STATES.includes(value);
 }
