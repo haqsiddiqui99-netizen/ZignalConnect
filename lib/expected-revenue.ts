@@ -1,34 +1,15 @@
-import { billCycleOf, renewalAfterBill } from "@/lib/bill-cycle";
+import { billCycleOf } from "@/lib/bill-cycle";
 import { billParts } from "@/lib/bill-parts";
-import { invoiceFor, lineDay } from "@/lib/charges";
+import { invoiceFor } from "@/lib/charges";
 import { many } from "@/lib/db";
 import { isDate, monthBounds, todayISO } from "@/lib/format";
-import { offDays, renewalAfterPayment } from "@/lib/off-days";
-import { subscriberSelect, type CustomerCharge, type CustomerDiscount, type CustomerExtraPlan, type Subscriber } from "@/lib/queries";
-
-type Account = { person: Subscriber; charges: CustomerCharge[]; discounts: CustomerDiscount[]; extraPlans: CustomerExtraPlan[] };
+import { afterPaying, type Account } from "@/lib/owed";
+import { subscriberSelect, type Subscriber } from "@/lib/queries";
 
 const BILLS_A_YEAR = { weekly: 52, biweekly: 26, monthly: 12, quarterly: 4, biannual: 2, annual: 1 };
 
 function dueOn(account: Account) {
   return invoiceFor(account.person, account.charges, account);
-}
-
-/** The account as it will be once its open bill is paid: one-time items are used up, and every renewal has moved on. */
-function afterPaying(account: Account, usedDiscounts: number[], today: string): Account {
-  const { person } = account;
-  const off = offDays(person, today);
-  const move = <T extends { renews_on: string; bill_cycle: string; bill_day: number; bill_from: string }>(line: T): T => {
-    if (!line.bill_cycle) return line;
-    const day = lineDay(person, line) ?? 0;
-    return { ...line, renews_on: renewalAfterBill(line.renews_on || person.renew_date, line.bill_cycle, person.renew_date, off, day), bill_day: off > 0 ? 0 : day, bill_from: "" };
-  };
-  return {
-    person: { ...person, plan_billed: 1, renew_date: renewalAfterPayment(person, today), off_days: 0, bill_from: "", bill_day: off > 0 ? 0 : person.bill_day },
-    charges: account.charges.map((charge) => (charge.frequency === "once" ? { ...charge, billed: 1 } : move(charge))),
-    discounts: account.discounts.map((discount) => (usedDiscounts.includes(discount.id) ? { ...discount, billed: 1 } : discount)),
-    extraPlans: account.extraPlans.map(move),
-  };
 }
 
 /** A year of regular bills, spread over twelve months. One-time items are left out. */

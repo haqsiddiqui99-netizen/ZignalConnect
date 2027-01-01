@@ -1,5 +1,4 @@
 import { billParts } from "@/lib/bill-parts";
-import { invoiceFor } from "@/lib/charges";
 import { many, one, run } from "@/lib/db";
 import { addDays, daysUntil, formatDate, formatInr, isDate, nowStamp, todayISO } from "@/lib/format";
 import {
@@ -7,7 +6,8 @@ import {
   type Subscriber,
 } from "@/lib/queries";
 import { failedCut } from "@/lib/line-sync";
-import { whatsAppLink, whatsAppText } from "@/lib/reminder-text";
+import { owedOn } from "@/lib/owed";
+import { dueDates, whatsAppLink, whatsAppText } from "@/lib/reminder-text";
 
 export const DUE_AHEAD_DAYS = 7;
 export const DUES_PAGE_SIZE = 50;
@@ -37,6 +37,9 @@ export type DueRow = {
   dueOn: string;
   days: number;
   promised: boolean;
+  /** The due date of every bill that is due and unpaid, oldest first. A line that stays on without payment has several. */
+  dates: string[];
+  /** All of those bills together. */
   bill: number;
   partPaid: number;
   balance: number;
@@ -64,7 +67,7 @@ export function sentToday(stamp: string, today = todayISO()) {
   return stamp.slice(0, 10) === today;
 }
 
-function dueMessage(input: { name: string; isp: string; plan: string; dueOn: string; days: number; balance: number; partPaid: number; down: boolean; left: string }) {
+function dueMessage(input: { name: string; isp: string; plan: string; dueOn: string; days: number; balance: number; partPaid: number; down: boolean; left: string; dates: string[] }) {
   const amount = formatInr(input.balance);
   const date = formatDate(input.dueOn);
   const received = input.partPaid > 0 ? ` This is the balance after the ${formatInr(input.partPaid)} we have received.` : "";
@@ -76,6 +79,12 @@ function dueMessage(input: { name: string; isp: string; plan: string; dueOn: str
   } else if (input.days < 0) {
     title = "Payment overdue";
     ask = `Your payment of ${amount} for ${input.plan} was due on ${date} and is still open.${received} Please pay now to ${input.down ? "restore" : "keep"} your connection${input.down ? "" : " running"}.`;
+  }
+  if (input.dates.length > 1) {
+    title = input.days < 0 ? "Payment overdue" : "Payment reminder";
+    ask = `You have ${input.dates.length} unpaid bills for ${input.plan}: ${dueDates(input.dates)}. The total to pay is ${amount}.${received} ${
+      input.days < 0 ? "Please pay now" : `Please pay by ${date}`
+    } to ${input.down ? "restore your connection" : "keep your connection running"}.`;
   }
   if (input.left) {
     title = "Final bill";
@@ -117,17 +126,16 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
 
   const rows: DueRow[] = [];
   for (const person of people) {
-    const bill = invoiceFor(person, parts.charges.get(person.id) ?? [], {
-      discounts: parts.discounts.get(person.id),
-      extraPlans: parts.extraPlans.get(person.id),
-    }).due;
+    const account = { person, charges: parts.charges.get(person.id) ?? [], discounts: parts.discounts.get(person.id) ?? [], extraPlans: parts.extraPlans.get(person.id) ?? [] };
+    const owed = owedOn(account, parts.partPaid.get(person.id) ?? 0, today);
+    const bill = owed.due;
     if (bill <= 0) continue;
     const promised = isDate(person.promise_on) && person.promise_on >= today;
     const dueOn = promised ? person.promise_on : person.left_on && !(person.renew_date < person.left_on) ? person.left_on : person.renew_date;
     const days = daysUntil(dueOn);
     if (days > DUE_AHEAD_DAYS) continue;
-    const partPaid = parts.partPaid.get(person.id) ?? 0;
-    const balance = Math.max(0, bill - partPaid);
+    const { balance, received: partPaid } = owed;
+    const dates = owed.bills.filter((item) => item.due > 0).map((item) => item.dueOn);
     const hold: DueHold = claims.has(person.id) ? "claim" : held.has(person.id) ? "import" : balance === 0 ? "covered" : person.reminders ? "" : "off";
     const message = dueMessage({
       name: person.name,
@@ -139,6 +147,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
       partPaid,
       down: person.status === "disconnected",
       left: person.left_on,
+      dates,
     });
     const whatsapp = sent.get(`${person.id}:whatsapp`);
     rows.push({
@@ -153,6 +162,7 @@ export function listDues(providerId: number, ispName: string, onlyId = 0): DueRo
       dueOn,
       days,
       promised,
+      dates,
       bill,
       partPaid,
       balance,

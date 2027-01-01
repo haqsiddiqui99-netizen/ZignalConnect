@@ -7,9 +7,9 @@ import { MIN_PASSWORD, PASSWORD_HINT } from "@/lib/password-rule";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner, StatusPill } from "@/components/ui";
 import { billCycleLabel } from "@/lib/bill-cycle";
-import { renewalAfterPayment } from "@/lib/off-days";
 import { lineStuck } from "@/lib/line-sync";
-import { openBill } from "@/lib/balance";
+import { owedBy } from "@/lib/owed";
+import { dueDates } from "@/lib/reminder-text";
 import {
   connectionId,
   dueLabel,
@@ -30,7 +30,7 @@ import {
 
 export const metadata = { title: "My connection" };
 
-function billingReminder(status: string, renewDate: string, plan: string, dueAmount: number, next: string, promiseOn: string) {
+function billingReminder(status: string, renewDate: string, plan: string, dueAmount: number, next: string, promiseOn: string, dates: string[]) {
   const due = formatInr(dueAmount);
   const nextRenewal = formatDate(next);
   if (status === "suspended" || status === "disconnected") {
@@ -59,6 +59,12 @@ function billingReminder(status: string, renewDate: string, plan: string, dueAmo
     };
   }
   const label = dueLabel(renewDate);
+  if (label.includes("overdue") && dates.length > 1) {
+    return {
+      title: `${dates.length} bills are unpaid`,
+      body: `${plan} was due on ${dueDates(dates)}. Pay ${due} in total to carry the connection forward.`,
+    };
+  }
   if (label.includes("overdue")) {
     return {
       title: "Renewal overdue",
@@ -93,7 +99,9 @@ export default async function PortalHome({
   const payments = listPayments({ customerId: person.id }).slice(0, 3);
   const reminders = listReminders(person.id);
   const offers = listCustomerOffers(person.id);
-  const bill = openBill(person);
+  const owed = owedBy(person);
+  const bill = owed.open;
+  const several = owed.bills.length > 1;
   const live = person.left_on
     ? {
         title: "Your connection is closed",
@@ -101,9 +109,9 @@ export default async function PortalHome({
       }
     : person.status === "active" && lineStuck(person)
     ? { title: "Your line is not on yet", body: `Your account is active, but the network has not turned your line on. It is tried again every hour. If it stays off, contact ${session.brandName}.` }
-    : bill.covered && person.status !== "write_off"
+    : bill.covered && owed.balance === 0 && person.status !== "write_off"
       ? { title: "Payment received", body: `Your payments cover this bill. ${person.status === "active" ? `It renews by itself on ${formatDate(person.renew_date)}.` : `${session.brandName} will close it and move the renewal.`}` }
-      : billingReminder(person.status, person.renew_date, person.plan_name, bill.balance, renewalAfterPayment(person), person.promise_on);
+      : billingReminder(person.status, person.renew_date, person.plan_name, owed.balance, owed.next, person.promise_on, owed.bills.map((item) => item.dueOn));
 
   return (
     <>
@@ -126,10 +134,11 @@ export default async function PortalHome({
           </div>
         </div>
         <div>
-          <p className="hero-price">{formatInr(bill.balance)}</p>
+          <p className="hero-price">{formatInr(owed.balance)}</p>
+          {several ? <p>for {owed.bills.length} unpaid bills</p> : null}
           {bill.partPaid > 0 ? (
             <p>
-              {bill.ahead > 0 ? `${formatInr(bill.partPaid)} paid in advance` : `${formatInr(bill.partPaid)} of ${formatInr(bill.due)} received`}
+              {bill.partPaid > owed.due ? `${formatInr(bill.partPaid)} paid in advance` : `${formatInr(bill.partPaid)} of ${formatInr(owed.due)} received`}
             </p>
           ) : null}
           <p>

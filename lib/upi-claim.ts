@@ -1,9 +1,11 @@
+import { closeDue } from "@/lib/advance";
 import { applyPayment, closeBill, keepPeriod, openBill, payWith } from "@/lib/balance";
 import { trackBilling } from "@/lib/billing-history";
 import { getDb, run } from "@/lib/db";
 import { formatInr, nowStamp, todayISO } from "@/lib/format";
 import { renewalAfterPayment } from "@/lib/off-days";
-import type { getSubscriber, UpiClaim } from "@/lib/queries";
+import { owedBy } from "@/lib/owed";
+import { getSubscriber, type UpiClaim } from "@/lib/queries";
 import type { BillLine } from "@/lib/tax";
 
 /**
@@ -22,34 +24,43 @@ function promoValue(claim: UpiClaim) {
   return -(lines.find((line) => line.description === promoLine(claim.promo_name) && line.amount < 0)?.amount ?? 0);
 }
 
-/** `gap` is what stays due after this payment. Below zero, the subscriber paid that much too much. */
+/**
+ * `gap` is what stays due after this payment, over all the bills that are due. Below zero, the subscriber paid that much too much.
+ * `billGap` is the same for the open bill alone, and says whether this payment closes it.
+ */
 export function claimCheck(person: Person, claim: UpiClaim) {
-  const bill = openBill(person);
+  const { open: bill, due, received, bills } = owedBy(person);
   const promo = promoValue(claim);
-  return { bill, promo, renewed: person.renew_date !== claim.renew_date, gap: bill.due - promo - bill.partPaid - claim.amount };
+  return { bill, promo, renewed: person.renew_date !== claim.renew_date, bills: bills.length, gap: due - promo - received - claim.amount, billGap: bill.due - promo - received - claim.amount };
 }
 
 /** Records the payment and closes the claim together. When something is still due, it is a part payment and the bill stays open. */
 export function settleClaim(person: Person, claim: UpiClaim, by: string) {
   const db = getDb();
+  let done: ReturnType<typeof applyClaim>;
   db.exec("BEGIN");
   try {
     const { paymentId, kind } = applyClaim(person, claim, by);
     db.exec("COMMIT");
-    return { paymentId, kind, left: kind === "full" ? 0 : openBill(person).balance };
+    done = { paymentId, kind };
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+  closeDue(person.id, claim.provider_id, `Closed by ${by}`);
+  const now = getSubscriber(person.id, claim.provider_id);
+  // Once this closed what was due, the next bill is not owed yet.
+  const settled = !now || (done.kind === "full" && (now.left_on !== "" || now.renew_date > todayISO()));
+  return { ...done, left: settled ? 0 : owedBy(now).balance };
 }
 
 /** The same, for a caller that already opened a transaction. `paidOn` is the day from a bank list, when there is one. */
 export function applyClaim(person: Person, claim: UpiClaim, by: string, paidOn = "") {
-  const { bill, promo, gap } = claimCheck(person, claim);
+  const { bill, promo, gap, billGap } = claimCheck(person, claim);
   let kind: "full" | "partial" = "full";
   let lineItems: string;
   let advance = 0;
-  if (gap > 0) {
+  if (billGap > 0) {
     // The promo was promised for this bill, so it goes on the bill and lowers what is left to pay.
     if (promo > 0) trackBilling(person.id, by, () => addPromo(person, claim.promo_name, promo, bill.due));
     ({ kind, lineItems } = applyPayment(person, claim.amount));

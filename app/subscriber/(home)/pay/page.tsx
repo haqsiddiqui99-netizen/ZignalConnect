@@ -11,8 +11,7 @@ import { Banner } from "@/components/ui";
 import { promoOff } from "@/lib/checkout";
 import { allows } from "@/lib/entitlements";
 import { billCycleLabel } from "@/lib/bill-cycle";
-import { renewalAfterPayment } from "@/lib/off-days";
-import { openBill } from "@/lib/balance";
+import { owedBy } from "@/lib/owed";
 import { billTaxNote } from "@/lib/charges";
 import { connectionId, formatDate, formatInr, formatSpeed, formatStamp, todayISO } from "@/lib/format";
 import {
@@ -47,14 +46,17 @@ export default async function PayPage({
   if (!person) notFound();
   const provider = getProvider(session.providerId);
   const ways = collectOptions(provider);
-  const bill = openBill(person);
-  const { discounts, due, balance } = bill;
+  const owed = owedBy(person);
+  const bill = owed.open;
+  const { discounts } = bill;
+  // Everything that is due by now. A promo is for one bill, the oldest.
+  const { due, balance, bills } = owed;
   const promo = query.promo ? findCataloguePromo(session.providerId, query.promo) : undefined;
   const promoMode = promo?.mode === "percent" || promo?.mode === "amount" ? promo.mode : undefined;
   const already = promo ? discounts.some((discount) => discount.name.toLowerCase() === promo.name.toLowerCase()) : false;
-  const off = promo && promoMode && !already ? Math.min(balance, promoOff(due, promoMode, promo.value)) : 0;
+  const off = promo && promoMode && !already ? Math.min(bill.balance, promoOff(bill.due, promoMode, promo.value)) : 0;
   const payable = balance - off;
-  const nextDate = renewalAfterPayment(person);
+  const nextDate = owed.next;
   const notice =
     query.notice === "gateway"
       ? "The payment gateway is not connected yet. Nothing was charged, the renewal is unchanged, and no receipt was issued."
@@ -91,11 +93,11 @@ export default async function PayPage({
           <span className="pay-kicker">Amount due</span>
           <p className="pay-amount">{formatInr(payable)}</p>
           <p className="pay-sub">
-            {person.plan_name} · {formatSpeed(person.speed_mbps)} · {billCycleLabel(person.bill_cycle).toLowerCase()} · {person.left_on ? `final bill, closed ${formatDate(person.left_on)}` : `due ${formatDate(person.renew_date)}`}
+            {person.plan_name} · {formatSpeed(person.speed_mbps)} · {billCycleLabel(person.bill_cycle).toLowerCase()} · {person.left_on ? `final bill, closed ${formatDate(person.left_on)}` : bills.length > 1 ? `${bills.length} unpaid bills` : `due ${formatDate(person.renew_date)}`}
           </p>
           {bill.partPaid > 0 ? (
             <p className="pay-sub">
-              {bill.ahead > 0 ? `${formatInr(bill.partPaid)} paid in advance. This bill is ${formatInr(due)}, so ${formatInr(bill.ahead)} ${person.left_on ? "is more than the bill" : "stays for later bills"}` : `${formatInr(bill.partPaid)} of ${formatInr(due)} already received`}
+              {bill.partPaid > due ? `${formatInr(bill.partPaid)} paid in advance. This bill is ${formatInr(due)}, so ${formatInr(bill.partPaid - due)} ${person.left_on ? "is more than the bill" : "stays for later bills"}` : `${formatInr(bill.partPaid)} of ${formatInr(due)} already received`}
             </p>
           ) : null}
           {off > 0 && promo ? (
@@ -110,7 +112,7 @@ export default async function PayPage({
         <div className="pay-body">
           <p className="pay-note">
             {person.left_on ? "This is your final bill. A confirmed payment settles it, and the receipt is issued then." : `A confirmed payment moves the renewal to ${formatDate(nextDate)}, and the receipt is issued then.`}
-            {bill.lines.length > 1 ? ` This bill: ${bill.lines.map((line) => `${line.description} ${formatInr(line.amount)}`).join("; ")}.` : ""}
+            {bills.length > 1 ? ` Bills due: ${bills.map((item) => `${formatDate(item.dueOn)} ${formatInr(item.due)}`).join("; ")}.` : bill.lines.length > 1 ? ` This bill: ${bill.lines.map((line) => `${line.description} ${formatInr(line.amount)}`).join("; ")}.` : ""}
             {billTaxNote(bill.tax)}
           </p>
           {showGateway ? (
@@ -179,7 +181,7 @@ export default async function PayPage({
               </KeepForm>
             </section>
           ) : null}
-          {bill.covered ? (
+          {bill.covered && balance === 0 ? (
             <section className="pay-way">
               <h2>Nothing left to pay</h2>
               <p className="pay-note">Your payments cover this bill. {person.left_on ? "" : person.status === "active" ? `It renews by itself on ${formatDate(person.renew_date)}.` : `${session.brandName} will close it and move the renewal.`}</p>

@@ -18,6 +18,7 @@ import { connectionId, formatStamp } from "@/lib/format";
 import { presetReminder } from "@/lib/reminder-text";
 import { whatsAppRemindersReady } from "@/lib/whatsapp";
 import { failedCut, lineStuck } from "@/lib/line-sync";
+import { owedBy } from "@/lib/owed";
 import { getSubscriber, listCancelledPayments, listChargeCatalogue, listCustomerCharges, listCustomerDiscounts, listCustomerExtraPlans, listDiscountCatalogue, listPayments, listPlans, listReminders } from "@/lib/queries";
 
 const TABS = [
@@ -66,8 +67,9 @@ export default async function CustomerDetailPage({
   const billing = tab === "invoice" || tab === "plans";
   const plans = tab === "plans" || editing ? listPlans(session.providerId) : [];
   const reminders = tab === "reminders" ? listReminders(person.id) : [];
-  const balance = tab === "reminders" ? openBill(person).balance : 0;
-  const bill = { plan: person.plan_name, renewDate: person.renew_date, balance };
+  const owed = tab === "reminders" ? owedBy(person) : null;
+  const balance = owed?.balance ?? 0;
+  const bill = { plan: person.plan_name, renewDate: person.renew_date, balance, dates: owed?.bills.map((item) => item.dueOn) };
   const presets = balance > 0 && !person.left_on ? { upcoming: presetReminder("upcoming", bill), overdue: presetReminder("overdue", bill) } : null;
   const payments = tab === "payment" || tab === "invoice" ? listPayments({ customerId: person.id }) : [];
   const savedCharges = billing ? listCustomerCharges(person.id) : [];

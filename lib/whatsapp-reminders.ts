@@ -15,7 +15,7 @@ export function dueJob(row: DueRow, isp: string): WhatsAppJob {
     customerId: row.id,
     mobile: row.mobile,
     title: row.title,
-    values: whatsAppReminderValues({ name: row.name, isp, balance: row.balance, plan: row.planName, dueOn: row.dueOn }),
+    values: whatsAppReminderValues({ name: row.name, isp, balance: row.balance, plan: row.planName, dueOn: row.dueOn, bills: row.dates.length }),
   };
 }
 

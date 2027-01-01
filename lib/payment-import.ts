@@ -1,4 +1,6 @@
-import { applyPayment, closeBill, keepPeriod, openBill } from "@/lib/balance";
+import { closeDue } from "@/lib/advance";
+import { applyPayment, closeBill, keepPeriod } from "@/lib/balance";
+import { owedBy } from "@/lib/owed";
 import type { SheetRow } from "@/lib/catalogue-book";
 import { normalizeDate, wholeUnits } from "@/lib/csv";
 import { getDb, many, one, run } from "@/lib/db";
@@ -141,7 +143,7 @@ export function paymentDoubts(providerId: number, person: Person, pay: FilePayme
     }
   }
 
-  const bill = openBill(person);
+  const bill = owedBy(person, today);
   const extra = own && own.amount === pay.amount ? -claimCheck(person, own).gap : pay.amount - bill.balance;
   if (extra > 0) {
     const start = extra < pay.amount ? `The amount due is ${formatInr(pay.amount - extra)}. ${formatInr(extra)} is extra` : `Nothing is due now, so all of ${formatInr(pay.amount)} is extra`;
@@ -187,6 +189,7 @@ function savePayment(providerId: number, person: Person, pay: FilePayment, by: s
 /** `turnedOn` are subscribers whose line was off and is now paid for, so the network has to be told. */
 export function importPaymentRows(providerId: number, by: string, rows: SheetRow[], today = todayISO()) {
   const result = { batchId: 0, imported: 0, confirmed: 0, held: 0, skipped: 0, turnedOn: [] as number[] };
+  const paid = new Set<number>();
   const db = getDb();
   db.exec("BEGIN");
   try {
@@ -241,6 +244,7 @@ export function importPaymentRows(providerId: number, by: string, rows: SheetRow
         note(row, `Matched the UPI payment ${person.name} reported, so that one was confirmed.`, "change");
       }
       if (saved.kind === "full" && person.status !== "active" && !person.left_on) result.turnedOn.push(person.id);
+      if (saved.kind === "full") paid.add(person.id);
       result.imported += 1;
     }
     run("UPDATE import_batches SET imported = ?, skipped = ? WHERE id = ?", result.imported, result.skipped, result.batchId);
@@ -249,6 +253,7 @@ export function importPaymentRows(providerId: number, by: string, rows: SheetRow
     db.exec("ROLLBACK");
     throw error;
   }
+  for (const id of paid) closeDue(id, providerId, `Closed by ${by}`);
   return result;
 }
 
@@ -281,16 +286,19 @@ export function recordHeld(providerId: number, id: number, token: string, by: st
     return { ok: false as const, error: `Something changed for ${person.name} since this page was opened. Read the reasons again, then decide.` };
   }
   const db = getDb();
+  let saved: { kind: "full" | "partial"; paymentId: number };
   db.exec("BEGIN");
   try {
     const { paymentId, kind } = savePayment(providerId, person, row, by);
     run("UPDATE import_held SET status = 'recorded', decided_at = ?, decided_by = ?, payment_id = ? WHERE id = ?", nowStamp(), by, paymentId, id);
     db.exec("COMMIT");
-    return { ok: true as const, person, amount: row.amount, kind, paymentId };
+    saved = { kind, paymentId };
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+  if (saved.kind === "full") closeDue(person.id, providerId, `Closed by ${by}`);
+  return { ok: true as const, person, amount: row.amount, ...saved };
 }
 
 /** Skips one row, or with `upTo` every waiting row the page showed. */

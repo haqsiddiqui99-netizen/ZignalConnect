@@ -3,12 +3,22 @@ import { daysUntil, formatDate, formatInr } from "@/lib/format";
 export type ReminderPreset = "upcoming" | "overdue";
 export type ReminderText = { title: string; body: string };
 
+/** "10 Sept 2026, 10 Oct 2026 and 10 Nov 2026", or the first and the last of a long list. */
+export function dueDates(dates: string[]) {
+  const named = dates.map((date) => formatDate(date));
+  if (named.length > 6) return `every bill from ${named[0]} to ${named[named.length - 1]}`;
+  return named.length < 2 ? (named[0] ?? "") : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
+}
+
 /** The ready-made reminders on a subscriber's Reminders tab. */
-export function presetReminder(preset: ReminderPreset, bill: { plan: string; renewDate: string; balance: number }): ReminderText {
+export function presetReminder(preset: ReminderPreset, bill: { plan: string; renewDate: string; balance: number; dates?: string[] }): ReminderText {
   const date = formatDate(bill.renewDate);
   const amount = formatInr(bill.balance);
   if (preset === "upcoming") {
     return { title: "Renewal coming up", body: `${bill.plan} renews on ${date}. Amount due is ${amount}.` };
+  }
+  if (bill.dates && bill.dates.length > 1) {
+    return { title: "Payment overdue", body: `${bill.dates.length} bills for ${bill.plan} are unpaid: ${dueDates(bill.dates)}. Please pay ${amount} in total to keep it running.` };
   }
   return { title: "Payment overdue", body: `The renewal dated ${date} is still open. Please pay ${amount} to keep ${bill.plan} current.` };
 }
@@ -49,11 +59,12 @@ Due date: {{5}}
 Please pay to keep your internet connection running. If you have already paid, please ignore this message.`;
 
 /** The five values for the approved reminder, in order. WhatsApp refuses a value with a line break or an empty one. */
-export function whatsAppReminderValues(input: { name: string; isp: string; balance: number; plan: string; dueOn: string }) {
+export function whatsAppReminderValues(input: { name: string; isp: string; balance: number; plan: string; dueOn: string; bills?: number }) {
   const days = daysUntil(input.dueOn);
   const date = formatDate(input.dueOn);
   const due = days < 0 ? `${date} (overdue)` : days === 0 ? `${date} (today)` : date;
-  return [input.name, input.isp, formatInr(input.balance), input.plan, due].map((value) => value.replace(/\s+/g, " ").trim().slice(0, 120) || "-");
+  const amount = `${formatInr(input.balance)}${input.bills && input.bills > 1 ? ` for ${input.bills} unpaid bills` : ""}`;
+  return [input.name, input.isp, amount, input.plan, due].map((value) => value.replace(/\s+/g, " ").trim().slice(0, 120) || "-");
 }
 
 /** What the subscriber reads, for the history. */

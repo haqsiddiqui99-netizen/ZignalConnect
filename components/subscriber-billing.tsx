@@ -21,6 +21,7 @@ import { formatDate, formatInr, formatStamp, isDate, todayISO } from "@/lib/form
 import { closedInvoiceView, showsGst, type InvoiceTotals } from "@/lib/tax";
 import { lineOwed } from "@/lib/line-change";
 import { nextDueText } from "@/lib/off-days";
+import { owedOn } from "@/lib/owed";
 import { correctionFor } from "@/lib/payment-fix";
 import { promiseAllowed, promiseWindow } from "@/lib/promise-pay";
 import type { CancelledPayment, CustomerCharge, CustomerDiscount, CustomerExtraPlan, Payment, Subscriber } from "@/lib/queries";
@@ -352,8 +353,11 @@ export function SubscriberBilling({
 }) {
   const base = `/provider/subscriber/${person.id}?tab=${part}`;
   const bill = invoiceFor(person, charges, { discounts, extraPlans });
-  const balance = Math.max(0, bill.due - partPaid);
-  const covered = partPaid > 0 && bill.due > 0 && balance === 0;
+  const owed = owedOn({ person, charges, discounts, extraPlans }, partPaid);
+  const several = owed.bills.length > 1;
+  // Everything that is due by now, not only the bill shown below.
+  const { balance } = owed;
+  const covered = partPaid > 0 && bill.due > 0 && partPaid >= bill.due;
   const ahead = Math.max(0, partPaid - bill.due);
   const closesAlone = covered && person.status === "active" && isDate(person.renew_date);
   const openCharges = charges.filter((charge) => charge.frequency !== "once" || !charge.billed);
@@ -411,10 +415,12 @@ export function SubscriberBilling({
             <p className="fine">
               {after.late
                 ? after.off > 0
-                  ? `The line was off for ${after.off} ${after.off === 1 ? "day" : "days"} since the due date, so the bill day moves on by that. After full payment, the next due date is ${formatDate(after.next)}.`
-                  : `The line stayed on, so the bill day does not change. After full payment, the next due date is ${formatDate(after.next)}.`
+                  ? `The line was off for ${after.off} ${after.off === 1 ? "day" : "days"} since the due date, so the bill day moves on by that. ${several ? "Once this bill is paid" : "After full payment"}, the next due date is ${formatDate(after.next)}.`
+                  : `The line stayed on, so the bill day does not change. ${several ? "Once this bill is paid" : "After full payment"}, the next due date is ${formatDate(after.next)}.`
                 : `After full payment, the next due date is ${formatDate(after.next)}.`}
-              {after.another ? " That date has passed too, so one more bill stays open." : ""}
+              {several
+                ? ` ${owed.bills.length} bills are due, ${formatInr(balance)} in total. A payment closes the oldest first. Once all are paid, the next due date is ${formatDate(owed.next)}.`
+                : ""}
             </p>
           ) : null}
           <SubmitButton pendingLabel="Recording…">Record payment</SubmitButton>
@@ -427,7 +433,7 @@ export function SubscriberBilling({
       <article className="card">
         <h2>Open invoice</h2>
         <p className="fine">
-          {invoiceNote} These lines are not on a receipt yet. The amount due is {formatInr(balance)}.{partPaid === 0 ? "" : ahead > 0 ? ` ${formatInr(partPaid)} is already paid, so ${formatInr(ahead)} ${person.left_on ? "is more than the bill" : "stays for later bills"}.` : ` ${formatInr(partPaid)} of ${formatInr(bill.due)} is already paid.`}
+          {invoiceNote} These lines are not on a receipt yet. The amount due is {formatInr(balance)}{several ? ` for ${owed.bills.length} bills` : ""}.{partPaid === 0 ? "" : ahead > 0 ? ` ${formatInr(partPaid)} is already paid, so ${formatInr(ahead)} ${person.left_on ? "is more than the bill" : "stays for later bills"}.` : ` ${formatInr(partPaid)} of ${formatInr(bill.due)} is already paid.`}
         </p>
         {bill.lines.length === 0 ? (
           <p>Nothing is waiting on the next bill.</p>
@@ -463,6 +469,43 @@ export function SubscriberBilling({
             {showsGst(person.isp_gstin) ? null : <p className="fine" style={{ marginTop: 12 }}>No GST is shown, because no valid GSTIN is saved under Upgrade.</p>}
           </div>
         )}
+        {several ? (
+          <div className="table-wrap" style={{ marginTop: 16 }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>All bills that are due</th>
+                  <th className="num">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {owed.bills.map((item, index) => (
+                  <tr key={item.dueOn}>
+                    <td>
+                      Due {formatDate(item.dueOn)}
+                      {index === 0 ? <span className="fine"> · the bill above</span> : null}
+                    </td>
+                    <td className="num">{formatInr(item.due)}</td>
+                  </tr>
+                ))}
+                {partPaid > 0 ? (
+                  <tr>
+                    <td>Received earlier</td>
+                    <td className="num">-{formatInr(Math.min(partPaid, owed.due))}</td>
+                  </tr>
+                ) : null}
+                <tr>
+                  <td>
+                    <strong>Total to pay</strong>
+                  </td>
+                  <td className="num">
+                    <strong>{formatInr(balance)}</strong>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        ) : null}
         {later.length > 0 ? (
           <p className="fine">
             Not on this bill yet: {later.map((item) => `${item.name} (${billCycleLabel(item.bill_cycle).toLowerCase()}, renews ${formatDate(item.renews_on)})`).join(", ")}.

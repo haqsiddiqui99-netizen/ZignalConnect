@@ -6,7 +6,7 @@ import { PortalNav } from "@/components/portal-nav";
 import { SubscriberChat } from "@/components/subscriber-chat";
 import { SubmitButton } from "@/components/submit-button";
 import { billCycleLabel } from "@/lib/bill-cycle";
-import { openBill } from "@/lib/balance";
+import { owedBy } from "@/lib/owed";
 import { portalBrand } from "@/lib/entitlements";
 import { connectionId, dueLabel, formatDate, formatInr, formatSpeed } from "@/lib/format";
 import { lineStatusLabel } from "@/lib/line-status";
@@ -27,10 +27,12 @@ export default async function PortalLayout({ children }: { children: React.React
   }
   const brand = portalBrand(session.productPlan, session.brandName, session.logoLetter);
   const person = getSubscriberByUserId(session.uid);
-  const bill = person ? openBill(person) : null;
+  const owed = person ? owedBy(person) : null;
+  const bill = owed?.open;
   const charges = bill?.charges ?? [];
   const discounts = bill?.discounts ?? [];
-  const dueAmount = bill?.balance ?? 0;
+  const dueAmount = owed?.balance ?? 0;
+  const billCount = owed?.bills.length ?? 0;
   const chargeNames = charges.map((charge) => charge.label).filter(Boolean).join(", ");
   const discountNames = discounts.map((discount) => discount.name).filter(Boolean).join(", ");
   return (
@@ -84,7 +86,7 @@ export default async function PortalLayout({ children }: { children: React.React
             },
             {
               question: "How much do I owe?",
-              text: dueAmount > 0 ? `You currently owe ${formatInr(dueAmount)}.` : "Nothing is due on this line right now.",
+              text: dueAmount > 0 ? `You currently owe ${formatInr(dueAmount)}${billCount > 1 ? ` for ${billCount} unpaid bills` : ""}.` : "Nothing is due on this line right now.",
               facts: [{ label: "Amount due", value: formatInr(dueAmount) }],
               href: "/subscriber/pay",
               label: "Pay bill",

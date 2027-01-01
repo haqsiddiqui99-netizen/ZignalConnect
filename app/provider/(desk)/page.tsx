@@ -432,9 +432,9 @@ export default async function AdminHome({
 }
 
 /** Said only when the bill is not what the subscriber paid. */
-function ClaimNote({ check }: { check: { gap: number; renewed: boolean } }) {
+function ClaimNote({ check }: { check: { gap: number; billGap: number; renewed: boolean } }) {
   if (check.renewed) return <div className="fine">This bill was renewed after they paid.</div>;
-  if (check.gap > 0) return <div className="fine">The bill grew after they paid. {formatInr(check.gap)} will still be due.</div>;
-  if (check.gap < 0) return <div className="fine">This is {formatInr(-check.gap)} more than the bill now. If you confirm, the extra is kept for later bills.</div>;
+  if (check.gap > 0) return <div className="fine">{check.billGap > 0 ? "This is less than the bill now." : "This closes the oldest bill."} {formatInr(check.gap)} will still be due.</div>;
+  if (check.gap < 0) return <div className="fine">This is {formatInr(-check.gap)} more than they owe now. If you confirm, the extra is kept for later bills.</div>;
   return null;
 }

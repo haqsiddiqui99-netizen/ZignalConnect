@@ -161,6 +161,7 @@ export default async function PaymentsDuePage({
                     </td>
                     <td className="num">
                       {formatInr(row.balance)}
+                      {row.dates.length > 1 && !row.left ? <div className="fine">{row.dates.length} unpaid bills</div> : null}
                       {row.partPaid > 0 ? (
                         <div className="fine">
                           {formatInr(Math.min(row.partPaid, row.bill))} of {formatInr(row.bill)} paid

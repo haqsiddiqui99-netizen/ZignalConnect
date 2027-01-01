@@ -77,9 +77,10 @@ import { postDeskWelcome, postOnboardingMessage, sendDeskNote } from "@/lib/rene
 import { readCatalogueWorkbook, type SheetRow } from "@/lib/catalogue-book";
 import { billClock, blankChargeAmount, mainPlanAmount, parseChargeTax, readBillSettings, readBillTax, readCharges, readDiscounts, readPlanLines } from "@/lib/charges";
 import { backUpNow } from "@/lib/backup";
-import { applyPayment, cancelPayment, closeBill, keepPeriod, openBill, withReceived } from "@/lib/balance";
+import { applyPayment, cancelPayment, closeBill, keepPeriod, openBill, payWith } from "@/lib/balance";
 import { doublePayment } from "@/lib/double-payment";
-import { closeCovered } from "@/lib/advance";
+import { closeCovered, closeDue } from "@/lib/advance";
+import { owedBy } from "@/lib/owed";
 import { claimCheck, settleClaim } from "@/lib/upi-claim";
 import { billingSnapshot, recordBillingChanges, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
 import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
@@ -1079,7 +1080,7 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
   if (note.length > 200) go(`/provider/subscriber/${id}`, { tab: "billing", error: "Keep the payment note short." });
   const double = doublePayment(current, amount, readText(formData, "renew_date"));
   // A typing mistake here would stop reminders for months, so extra money is checked before it is kept.
-  const { balance } = openBill(current);
+  const { balance } = owedBy(current);
   const extra = Math.max(0, amount - balance);
   const token = `${double?.token ?? ""}|${extra}`;
   if ((double || extra > 0) && readText(formData, "separate_payment") !== token) {
@@ -1123,6 +1124,9 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
     db.exec("ROLLBACK");
     throw error;
   }
+
+  // Money for several unpaid bills closes them all now, not at the next hourly run.
+  if (kind === "full") closeDue(id, session.providerId, `Closed by ${session.name}`);
 
   if (kind === "full" && current.status !== "active" && !current.left_on) {
     const line = await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true });
@@ -1593,7 +1597,8 @@ export async function sendReminder(formData: FormData) {
   }
 
   const preset = readText(formData, "preset");
-  const { balance } = openBill(current);
+  const { balance, bills } = owedBy(current);
+  const dates = bills.map((bill) => bill.dueOn);
   if (current.left_on && (preset === "upcoming" || preset === "overdue" || channel === "whatsapp")) {
     go(`/provider/subscriber/${id}`, { tab: "reminders", error: "The ready-made reminders are for a running line. Write your own, or send the final bill from Payments due." });
   }
@@ -1602,7 +1607,7 @@ export async function sendReminder(formData: FormData) {
   }
   if (channel === "whatsapp") {
     const dueOn = isDate(current.promise_on) && current.promise_on >= todayISO() ? current.promise_on : current.renew_date;
-    const values = whatsAppReminderValues({ name: current.name, isp: session.brandName, balance, plan: current.plan_name, dueOn });
+    const values = whatsAppReminderValues({ name: current.name, isp: session.brandName, balance, plan: current.plan_name, dueOn, bills: dates.length });
     const result = await sendWhatsAppReminders([{ customerId: id, mobile: current.mobile, title: "Payment reminder", values }]);
     refresh();
     if (result.skipped) go(`/provider/subscriber/${id}`, { tab: "reminders", error: "A WhatsApp reminder already went to this subscriber today." });
@@ -1612,7 +1617,7 @@ export async function sendReminder(formData: FormData) {
   const custom = preset !== "upcoming" && preset !== "overdue";
   const message = custom
     ? { title: readText(formData, "title"), body: readText(formData, "body") }
-    : presetReminder(preset, { plan: current.plan_name, renewDate: current.renew_date, balance });
+    : presetReminder(preset, { plan: current.plan_name, renewDate: current.renew_date, balance, dates });
   const problem = reminderProblem(message);
   if (problem) go(`/provider/subscriber/${id}`, { tab: "reminders", error: problem });
   const { title, body } = message;
@@ -1642,11 +1647,11 @@ export async function noteWhatsAppMessage(customerId: number, preset: string, ti
   const current = getSubscriber(customerId, session.providerId);
   if (!current?.reminders || !whatsAppLink(current.mobile, "")) return;
   const custom = preset !== "upcoming" && preset !== "overdue";
-  const { balance } = openBill(current);
+  const { balance, bills } = owedBy(current);
   if (!custom && balance <= 0) return;
   const message = custom
     ? { title: String(title ?? "").trim(), body: String(body ?? "").trim() }
-    : presetReminder(preset, { plan: current.plan_name, renewDate: current.renew_date, balance });
+    : presetReminder(preset, { plan: current.plan_name, renewDate: current.renew_date, balance, dates: bills.map((bill) => bill.dueOn) });
   if (reminderProblem(message)) return;
   const already = one(
     "SELECT id FROM reminders WHERE customer_id = ? AND channel = 'whatsapp' AND title = ? AND body = ? AND substr(created_at, 1, 10) = ?",
@@ -1859,7 +1864,9 @@ export async function payBill(formData: FormData) {
     reference: makeRef(),
     note,
     lineItems: bill.lineItems,
+    advance: bill.advance,
   });
+  closeDue(current.id, session.providerId, "Closed by the payment");
 
   if (current.status !== "active" && !current.left_on) await syncNetworkLine(session.providerId, current, true, { quietIfIdle: true });
   refresh();
@@ -1869,8 +1876,8 @@ export async function payBill(formData: FormData) {
 type BillableSubscriber = NonNullable<ReturnType<typeof getSubscriberByUserId>>;
 
 function subscriberBill(providerId: number, current: BillableSubscriber, promoCode: string) {
-  const built = openBill(current);
-  const { due, balance, discounts } = built;
+  const { open: built, balance } = owedBy(current);
+  const { due, discounts } = built;
   if (balance <= 0) go("/subscriber/pay", { error: "Nothing is due on this line." });
   let promoName = "";
   let off = 0;
@@ -1883,16 +1890,17 @@ function subscriberBill(providerId: number, current: BillableSubscriber, promoCo
       go("/subscriber/pay", { error: "That promo is already on this bill." });
     }
     promoName = promo.name;
-    off = Math.min(balance, promoOff(due, promo.mode, promo.value));
+    // A promo is for one bill, the oldest.
+    off = Math.min(built.balance, promoOff(due, promo.mode, promo.value));
   }
   const lines = off > 0 ? [...built.lines, { description: `${promoName} promo`, amount: -off }] : built.lines;
-  const lineItems = JSON.stringify(withReceived(lines, built.partPaid));
-  return { payable: balance - off, promoName, lineItems };
+  const payable = balance - off;
+  return { payable, promoName, ...payWith(lines, due - off, built.partPaid, payable) };
 }
 
 function settleSubscriberBill(
   current: BillableSubscriber,
-  input: { amount: number; method: string; reference: string; note: string; lineItems: string },
+  input: { amount: number; method: string; reference: string; note: string; lineItems: string; advance: number },
 ) {
   const today = todayISO();
   const periodEnd = renewalAfterPayment(current, today);
@@ -1916,7 +1924,7 @@ function settleSubscriberBill(
       input.lineItems,
     );
     paymentId = Number(inserted.lastInsertRowid);
-    closeBill(current, today, periodEnd, paymentId, 0);
+    closeBill(current, today, periodEnd, paymentId, input.advance);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -1991,8 +1999,8 @@ export async function confirmUpiPayment(formData: FormData) {
       notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed as a part payment. ${formatInr(left)} is still due, so the renewal did not move.${cut}`,
     });
   }
-  const extra = gap < 0 ? ` It was ${formatInr(-gap)} more than the bill, and that is kept for later bills.` : "";
-  go("/provider", { notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed. ${current.left_on ? "The final bill is paid" : "The renewal moved"} and the receipt is issued.${extra}${still}` });
+  const extra = gap < 0 ? ` It was ${formatInr(-gap)} more than they owe, and that is kept for later bills.` : "";
+  go("/provider", { notice: `${formatInr(claim.amount)} from ${claim.customer_name} confirmed. ${current.left_on ? "The final bill is paid" : "The renewal moved"} and the receipt is issued.${extra}${left > 0 ? ` ${formatInr(left)} is still due for later bills.` : ""}${still}` });
 }
 
 export async function rejectUpiPayment(formData: FormData) {
