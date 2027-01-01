@@ -81,7 +81,9 @@ for (let n = 0; n < 5000; n += 1) {
   run("INSERT INTO customer_extra_plans (customer_id, plan_id, bill_cycle, amount, renews_on) VALUES (?, ?, 'quarterly', 600, '2026-07-20')", cid, planId);
 }
 db.exec("COMMIT");
-const started = performance.now();
+// Processor time, so other programs on a busy computer do not count.
+const started = process.cpuUsage();
 out.big = expectedRevenue(desk, today).monthly;
-out.ms = Math.round(performance.now() - started);
+const used = process.cpuUsage(started);
+out.ms = Math.round((used.user + used.system) / 1000);
 console.log(JSON.stringify(out));

@@ -12,7 +12,7 @@ const { settleUpgradePayment } = await import("../lib/razorpay.ts");
 
 const db = getDb();
 const today = todayISO();
-// Every call through lib/db.ts brings the tables up to date, so the old ones are filled with this.
+// Fills the old tables directly.
 const raw = (sql, ...values) => db.prepare(sql).run(...values);
 const rows = (id) => many("SELECT * FROM desk_payments WHERE provider_id = ? ORDER BY id", id);
 const desk = (fields = {}) => {

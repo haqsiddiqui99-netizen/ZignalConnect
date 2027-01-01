@@ -41,53 +41,71 @@ function backUpBeforeUpdate(db: DatabaseSync) {
   }
 }
 
+/** Every query comes through here, so the tables are brought up to date only once for each start. A change to them needs a higher SCHEMA. */
 export function getDb() {
   if (!globalForDb.lumenDb) globalForDb.lumenDb = openDatabase();
   if (globalForDb.schema !== SCHEMA) {
-    migrate(globalForDb.lumenDb);
+    bringUpToDate(globalForDb.lumenDb);
+    // Only now, so an update that failed is tried again by the next query.
     globalForDb.schema = SCHEMA;
   }
-  const names = columnNames(globalForDb.lumenDb, "users");
+  return globalForDb.lumenDb;
+}
+
+/** Some steps add to a table that a later step makes, so they run again until nothing changes. */
+function bringUpToDate(db: DatabaseSync) {
+  const version = () => (db.prepare("PRAGMA schema_version").get() as { schema_version: number }).schema_version;
+  for (let pass = 1; pass <= 5; pass += 1) {
+    const before = version();
+    migrate(db);
+    updateTables(db);
+    if (version() === before) return;
+  }
+  console.error("database: the tables still changed after five passes.");
+}
+
+function updateTables(db: DatabaseSync) {
+  const names = columnNames(db, "users");
   if (!names.has("mobile")) {
-    globalForDb.lumenDb.exec("ALTER TABLE users ADD COLUMN mobile TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE users ADD COLUMN mobile TEXT NOT NULL DEFAULT ''");
   }
   if (!names.has("login_password")) {
-    globalForDb.lumenDb.exec("ALTER TABLE users ADD COLUMN login_password TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE users ADD COLUMN login_password TEXT NOT NULL DEFAULT ''");
   }
   if (!names.has("last_login")) {
-    globalForDb.lumenDb.exec("ALTER TABLE users ADD COLUMN last_login TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE users ADD COLUMN last_login TEXT NOT NULL DEFAULT ''");
   }
   if (!names.has("theme")) {
-    globalForDb.lumenDb.exec("ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'");
+    db.exec("ALTER TABLE users ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'");
   }
-  const customerColumns = columnNames(globalForDb.lumenDb, "customers");
+  const customerColumns = columnNames(db, "customers");
   if (customerColumns.size > 0 && !customerColumns.has("bill_cycle")) {
-    globalForDb.lumenDb.exec("ALTER TABLE customers ADD COLUMN bill_cycle TEXT NOT NULL DEFAULT 'monthly'");
+    db.exec("ALTER TABLE customers ADD COLUMN bill_cycle TEXT NOT NULL DEFAULT 'monthly'");
   }
   if (customerColumns.size > 0 && !customerColumns.has("reminders")) {
-    globalForDb.lumenDb.exec("ALTER TABLE customers ADD COLUMN reminders INTEGER NOT NULL DEFAULT 1");
+    db.exec("ALTER TABLE customers ADD COLUMN reminders INTEGER NOT NULL DEFAULT 1");
   }
   if (customerColumns.size > 0 && !customerColumns.has("pincode")) {
-    globalForDb.lumenDb.exec("ALTER TABLE customers ADD COLUMN pincode TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE customers ADD COLUMN pincode TEXT NOT NULL DEFAULT ''");
   }
   if (customerColumns.size > 0 && !customerColumns.has("state")) {
-    globalForDb.lumenDb.exec("ALTER TABLE customers ADD COLUMN state TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE customers ADD COLUMN state TEXT NOT NULL DEFAULT ''");
   }
   if (customerColumns.size > 0 && !customerColumns.has("country")) {
-    globalForDb.lumenDb.exec("ALTER TABLE customers ADD COLUMN country TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE customers ADD COLUMN country TEXT NOT NULL DEFAULT ''");
   }
   if (customerColumns.size > 0 && !customerColumns.has("password_via")) {
-    globalForDb.lumenDb.exec("ALTER TABLE customers ADD COLUMN password_via TEXT NOT NULL DEFAULT 'email'");
+    db.exec("ALTER TABLE customers ADD COLUMN password_via TEXT NOT NULL DEFAULT 'email'");
   }
-  ensureCustomerTaxColumns(globalForDb.lumenDb);
-  ensureLineRenewals(globalForDb.lumenDb);
-  ensureBillDays(globalForDb.lumenDb);
-  ensurePeaks(globalForDb.lumenDb);
-  ensurePlatformAdmin(globalForDb.lumenDb);
-  retirePublishedDemoLogins(globalForDb.lumenDb);
-  const operatorColumns = columnNames(globalForDb.lumenDb, "platform_admins");
+  ensureCustomerTaxColumns(db);
+  ensureLineRenewals(db);
+  ensureBillDays(db);
+  ensurePeaks(db);
+  ensurePlatformAdmin(db);
+  retirePublishedDemoLogins(db);
+  const operatorColumns = columnNames(db, "platform_admins");
   if (!operatorColumns.has("theme")) {
-    globalForDb.lumenDb.exec("ALTER TABLE platform_admins ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'");
+    db.exec("ALTER TABLE platform_admins ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'");
   }
   // The authenticator app: its sealed secret, one still being set up, the last code used, and the recovery codes used.
   for (const [name, definition] of [
@@ -96,30 +114,30 @@ export function getDb() {
     ["totp_step", "INTEGER NOT NULL DEFAULT 0"],
     ["totp_used", "TEXT NOT NULL DEFAULT ''"],
   ]) {
-    if (!operatorColumns.has(name)) globalForDb.lumenDb.exec(`ALTER TABLE platform_admins ADD COLUMN ${name} ${definition}`);
+    if (!operatorColumns.has(name)) db.exec(`ALTER TABLE platform_admins ADD COLUMN ${name} ${definition}`);
   }
-  globalForDb.lumenDb.exec(`
+  db.exec(`
     CREATE TABLE IF NOT EXISTS platform_fee_months (
       month TEXT PRIMARY KEY,
       booked INTEGER NOT NULL,
       providers INTEGER NOT NULL
     );
   `);
-  ensureReceiptSchema(globalForDb.lumenDb);
-  const profileColumns = columnNames(globalForDb.lumenDb, "platform_profile");
+  ensureReceiptSchema(db);
+  const profileColumns = columnNames(db, "platform_profile");
   if (profileColumns.size > 0 && !profileColumns.has("desk_mail_on")) {
-    globalForDb.lumenDb.exec("ALTER TABLE platform_profile ADD COLUMN desk_mail_on INTEGER NOT NULL DEFAULT 1");
+    db.exec("ALTER TABLE platform_profile ADD COLUMN desk_mail_on INTEGER NOT NULL DEFAULT 1");
   }
   if (profileColumns.size > 0 && !profileColumns.has("desk_soon_title")) {
-    globalForDb.lumenDb.exec("ALTER TABLE platform_profile ADD COLUMN desk_soon_title TEXT NOT NULL DEFAULT ''");
-    globalForDb.lumenDb.exec("ALTER TABLE platform_profile ADD COLUMN desk_soon_body TEXT NOT NULL DEFAULT ''");
-    globalForDb.lumenDb.exec("ALTER TABLE platform_profile ADD COLUMN desk_due_title TEXT NOT NULL DEFAULT ''");
-    globalForDb.lumenDb.exec("ALTER TABLE platform_profile ADD COLUMN desk_due_body TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE platform_profile ADD COLUMN desk_soon_title TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE platform_profile ADD COLUMN desk_soon_body TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE platform_profile ADD COLUMN desk_due_title TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE platform_profile ADD COLUMN desk_due_body TEXT NOT NULL DEFAULT ''");
   }
-  ensureComplaintDesk(globalForDb.lumenDb);
-  ensureComplaintOutcomes(globalForDb.lumenDb);
-  seedDemoComplaints(globalForDb.lumenDb);
-  globalForDb.lumenDb.exec(`
+  ensureComplaintDesk(db);
+  ensureComplaintOutcomes(db);
+  seedDemoComplaints(db);
+  db.exec(`
     CREATE TABLE IF NOT EXISTS support_requests (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       provider_id INTEGER NOT NULL,
@@ -132,19 +150,19 @@ export function getDb() {
       updated_at TEXT NOT NULL
     );
   `);
-  const supportColumns = columnNames(globalForDb.lumenDb, "support_requests");
+  const supportColumns = columnNames(db, "support_requests");
   if (supportColumns.size > 0 && !supportColumns.has("resolved_at")) {
-    globalForDb.lumenDb.exec("ALTER TABLE support_requests ADD COLUMN resolved_at TEXT NOT NULL DEFAULT ''");
-    globalForDb.lumenDb.exec("UPDATE support_requests SET resolved_at = updated_at WHERE status = 'resolved' AND resolved_at = ''");
+    db.exec("ALTER TABLE support_requests ADD COLUMN resolved_at TEXT NOT NULL DEFAULT ''");
+    db.exec("UPDATE support_requests SET resolved_at = updated_at WHERE status = 'resolved' AND resolved_at = ''");
   }
   if (supportColumns.size > 0 && !supportColumns.has("priority")) {
-    globalForDb.lumenDb.exec("ALTER TABLE support_requests ADD COLUMN priority TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE support_requests ADD COLUMN priority TEXT NOT NULL DEFAULT ''");
   }
   if (supportColumns.size > 0 && !supportColumns.has("topic")) {
-    globalForDb.lumenDb.exec("ALTER TABLE support_requests ADD COLUMN topic TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE support_requests ADD COLUMN topic TEXT NOT NULL DEFAULT ''");
   }
-  ensureSupportStatuses(globalForDb.lumenDb);
-  globalForDb.lumenDb.exec(`
+  ensureSupportStatuses(db);
+  db.exec(`
     CREATE TABLE IF NOT EXISTS support_followups (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       request_id INTEGER NOT NULL,
@@ -184,12 +202,11 @@ export function getDb() {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_desk_notice_once ON desk_notices(provider_id, stage, cycle_date) WHERE stage != '';
   `);
-  const resetColumns = columnNames(globalForDb.lumenDb, "password_resets");
+  const resetColumns = columnNames(db, "password_resets");
   if (resetColumns.size > 0 && !resetColumns.has("account_kind")) {
-    globalForDb.lumenDb.exec("ALTER TABLE password_resets ADD COLUMN account_kind TEXT NOT NULL DEFAULT 'desk'");
+    db.exec("ALTER TABLE password_resets ADD COLUMN account_kind TEXT NOT NULL DEFAULT 'desk'");
   }
-  ensureLineStatuses(globalForDb.lumenDb);
-  return globalForDb.lumenDb;
+  ensureLineStatuses(db);
 }
 
 export function one<T>(sql: string, ...params: SQLInputValue[]) {
