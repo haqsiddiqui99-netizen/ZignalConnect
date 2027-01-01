@@ -61,6 +61,9 @@ function fromAddress(raw: string) {
   return `Zignal Connect <${raw}>`;
 }
 
+export const MAIL_BUSY = "The mail service is busy, or the mail account reached its sending limit.";
+export const MAIL_SILENT = "The mail service did not answer.";
+
 function webFailure(status: number, message: string) {
   const lower = message.toLowerCase();
   console.error(`mail send failed: web ${status}`);
@@ -68,6 +71,7 @@ function webFailure(status: number, message: string) {
   if (status === 422 || lower.includes("domain") || lower.includes("verify") || lower.includes("from")) {
     return "The From address is not verified yet. In Resend, verify zignalconnect.com, then try again.";
   }
+  if (status === 429) return MAIL_BUSY;
   return "The mail service refused the message.";
 }
 
@@ -101,7 +105,7 @@ async function sendViaWeb(
     return { ok: false, reason: "failed", detail: webFailure(response.status, payload?.message || "") };
   } catch {
     console.error("mail send failed: web");
-    return { ok: false, reason: "failed", detail: "The mail service did not answer." };
+    return { ok: false, reason: "failed", detail: MAIL_SILENT };
   }
 }
 

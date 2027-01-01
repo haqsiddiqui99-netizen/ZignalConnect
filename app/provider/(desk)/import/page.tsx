@@ -1,11 +1,12 @@
 import Link from "next/link";
-import { importCustomers } from "@/lib/actions";
+import { importCustomers, resendWelcomes } from "@/lib/actions";
 import { KeepForm } from "@/components/keep-form";
 import { SubmitButton } from "@/components/submit-button";
 import { Banner } from "@/components/ui";
 import { requireRole } from "@/lib/auth";
 import { limitLabel, planForBook } from "@/lib/entitlements";
 import { formatDate } from "@/lib/format";
+import { welcomeReport } from "@/lib/welcome";
 import { getImportReport, getProvider, getUsage, listChargeCatalogue, listDiscountCatalogue, listPlans } from "@/lib/queries";
 
 export const metadata = { title: "Import" };
@@ -23,6 +24,7 @@ export default async function ImportPage({
   const charges = listChargeCatalogue(session.providerId);
   const discounts = listDiscountCatalogue(session.providerId);
   const report = getImportReport(session.providerId, query.batch ? Number(query.batch) : undefined);
+  const welcome = welcomeReport(session.providerId, report?.batch.id);
 
   return (
     <>
@@ -120,6 +122,57 @@ export default async function ImportPage({
             <Link href="/provider/plans">Open the catalogue</Link>
           </p>
         </article>
+        <div className="stack">
+        {welcome.sent + welcome.onTheWay + welcome.missing.length > 0 ? (
+          <article className="card" id="welcome">
+            <h2>Welcome emails</h2>
+            <p className="fine">A new subscriber gets their sign-in details in this email, and nowhere else.</p>
+            {welcome.sent > 0 ? <p>{welcome.sent} sent to subscribers from the last import.</p> : null}
+            {welcome.onTheWay > 0 ? (
+              <p>
+                {welcome.onTheWay} {welcome.connected ? "on the way. " : "waiting, because email is not connected yet. "}
+                <Link href="/provider/import">Refresh</Link>
+              </p>
+            ) : null}
+            {welcome.missing.length > 0 ? (
+              <>
+                <p className="banner bad">
+                  {welcome.missing.length} {welcome.missing.length === 1 ? "subscriber has" : "subscribers have"} not got their welcome email.{" "}
+                  {welcome.stopped > 0 ? "The app stops trying after 3 days. " : "The app keeps trying for 3 days. "}
+                  If an address is wrong, correct it on the subscriber&apos;s page and the email goes out again.
+                </p>
+                <form action={resendWelcomes}>
+                  <SubmitButton className="btn small" pendingLabel="Sending…">
+                    Send again
+                  </SubmitButton>
+                </form>
+                <div className="table-wrap" style={{ maxHeight: 360, overflowY: "auto" }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Subscriber</th>
+                        <th>What happened</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {welcome.missing.map((person) => (
+                        <tr key={person.customer_id}>
+                          <td>
+                            <Link className="rowlink" href={`/provider/subscriber/${person.customer_id}`}>
+                              {person.name}
+                            </Link>
+                            <div className="fine">{person.email}</div>
+                          </td>
+                          <td>{person.problem || "Not sent."}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : null}
+          </article>
+        ) : null}
         <article className="card">
           <h2>Last import</h2>
           {!report ? (
@@ -174,6 +227,7 @@ export default async function ImportPage({
             </>
           )}
         </article>
+        </div>
       </section>
     </>
   );

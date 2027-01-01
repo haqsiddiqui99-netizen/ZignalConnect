@@ -81,6 +81,7 @@ import { applyPayment, cancelPayment, closeBill, keepPeriod, openBill, payWith }
 import { doublePayment } from "@/lib/double-payment";
 import { closeCovered, closeDue } from "@/lib/advance";
 import { checkPromo } from "@/lib/promo";
+import { queueWelcome, retryWelcomes, startWelcomes } from "@/lib/welcome";
 import { owedBy } from "@/lib/owed";
 import { claimCheck, settleClaim } from "@/lib/upi-claim";
 import { billingSnapshot, recordBillingChanges, subscribersOnPlan, trackBilling } from "@/lib/billing-history";
@@ -626,6 +627,7 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
   const password = newSubscriberPassword();
   const db = getDb();
   let customerId = 0;
+  let userId = 0;
   db.exec("BEGIN");
   try {
     const user = run(
@@ -636,6 +638,7 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
       nowStamp(),
       session.providerId,
     );
+    userId = Number(user.lastInsertRowid);
     const customer = run(
       `INSERT INTO customers
         (user_id, mobile, address, city, pincode, state, country, status, plan_id, renew_date, installation_date, notes, area, bill_cycle, reminders,
@@ -721,12 +724,13 @@ export async function createSubscriber(formData: FormData): Promise<FormProblem>
 
   const welcome = welcomeMail({ ispName: session.brandName, email: input.email, password });
   const mailed = await sendMail(input.email, welcome.subject, welcome.text, welcome.html);
+  if (!mailed.ok) queueWelcome(userId, session.providerId, 0, mailed.detail);
   const line = input.lineName ? await syncNetworkLine(session.providerId, { id: customerId, line_name: input.lineName }, input.status === "active") : { detail: "" };
   syncDeskOverflow(session.providerId);
   refresh();
   const notice = mailed.ok
     ? `Subscriber added. A welcome email with the sign-in details was sent to ${input.email}.`
-    : `Subscriber added. The welcome email could not be sent to ${input.email}. Use Send reset link.`;
+    : `Subscriber added. The welcome email could not be sent to ${input.email}. The app tries again every few hours for 3 days. You can also use Send reset link.`;
   go(`/provider/subscriber/${customerId}`, { notice: line.detail ? `${notice} ${line.detail}` : notice });
 }
 
@@ -807,6 +811,8 @@ export async function updateSubscriber(formData: FormData): Promise<FormProblem>
     throw error;
   }
 
+  // A wrong address is a common reason for a missing welcome email.
+  if (input.email !== current.email && retryWelcomes({ userId: current.user_id }) > 0) startWelcomes();
   const changed = input.status !== current.status || input.lineName !== current.line_name;
   const line = changed ? await syncNetworkLine(session.providerId, { id, line_name: input.lineName }, input.status === "active") : { state: "idle" as const, detail: "" };
   const previous =
@@ -2463,7 +2469,7 @@ export async function importCustomers(formData: FormData) {
   let updated = 0;
   let unchanged = 0;
   const today = todayISO();
-  const welcomes: { email: string; password: string }[] = [];
+  const welcomes: number[] = [];
   const db = getDb();
   let batchId = 0;
 
@@ -2790,11 +2796,11 @@ export async function importCustomers(formData: FormData) {
 
       if (!main || !invoiceTax.ok || billCycle === "invalid" || reminders === "invalid" || accountCategory === "invalid" || disconnectUnpaid === "invalid") continue;
 
-      const password = newSubscriberPassword();
       const user = run(
         "INSERT INTO users (email, password_hash, role, name, created_at, provider_id, is_owner) VALUES (?, ?, 'customer', ?, ?, ?, 0)",
         email,
-        hashPassword(password),
+        // No password opens the account until the welcome email goes out with one.
+        "",
         name,
         nowStamp(),
         session.providerId,
@@ -2877,7 +2883,7 @@ export async function importCustomers(formData: FormData) {
         placedDiscounts.add(key);
       }
       postOnboardingMessage(Number(customer.lastInsertRowid), session.providerId);
-      welcomes.push({ email, password });
+      welcomes.push(Number(user.lastInsertRowid));
       seen.add(userId);
       seenEmails.add(email);
       imported += 1;
@@ -2892,6 +2898,7 @@ export async function importCustomers(formData: FormData) {
       issues.length,
     );
     batchId = Number(batch.lastInsertRowid);
+    for (const userId of welcomes) queueWelcome(userId, session.providerId, batchId);
     for (const issue of issues) {
       run("INSERT INTO import_issues (batch_id, line, message) VALUES (?, ?, ?)", batchId, issue.line, issue.message);
     }
@@ -2904,12 +2911,7 @@ export async function importCustomers(formData: FormData) {
     throw error;
   }
   if (tellNetwork) await retryLines({ providerId: session.providerId });
-  let welcomeFailed = 0;
-  for (const welcome of welcomes) {
-    const mail = welcomeMail({ ispName: session.brandName, email: welcome.email, password: welcome.password });
-    const mailed = await sendMail(welcome.email, mail.subject, mail.text, mail.html);
-    if (!mailed.ok) welcomeFailed += 1;
-  }
+  if (welcomes.length > 0) startWelcomes();
   if (imported > 0) syncDeskOverflow(session.providerId);
   if (collectUpi) run("UPDATE providers SET collect_upi = ?, collect_payee = ? WHERE id = ?", collectUpi, collectPayee, session.providerId);
   refresh();
@@ -2924,13 +2926,23 @@ export async function importCustomers(formData: FormData) {
   const welcomeNote =
     welcomes.length === 0
       ? ""
-      : welcomeFailed === 0
-        ? " A welcome email with a private password was sent to each new subscriber."
-        : ` ${welcomeFailed} welcome email${welcomeFailed === 1 ? "" : "s"} could not be sent. Use Send reset link for those lines.`;
+      : mailConfigured()
+        ? " A welcome email with a private password is on its way to each new subscriber. This page shows who has not got theirs."
+        : " Email is not connected yet, so the welcome emails are waiting.";
   go("/provider/import", {
     notice: `${summary}.${upiNote}${welcomeNote}${upgradeNote}`,
     batch: String(batchId),
   });
+}
+
+/** "Send again" for everybody on this desk whose welcome email did not get through. */
+export async function resendWelcomes() {
+  const session = await requireRole("admin");
+  if (!mailConfigured()) go("/provider/import", { error: "Email is not connected yet, so no welcome email can be sent." });
+  const count = retryWelcomes({ providerId: session.providerId });
+  startWelcomes();
+  refresh();
+  go("/provider/import", { notice: count > 0 ? "The missing welcome emails are being sent again. Open this page again in a few minutes to see the result." : "No welcome email is missing." });
 }
 
 export async function importPayments(formData: FormData) {

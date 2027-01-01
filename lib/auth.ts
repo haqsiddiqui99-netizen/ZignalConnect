@@ -8,6 +8,7 @@ import { isProductPlan, type ProductPlan } from "@/lib/entitlements";
 import { nowClock } from "@/lib/format";
 import { operatorCodeOn } from "@/lib/operator-code";
 import { hashPassword, verifyPassword } from "@/lib/password";
+import { welcomeNotNeeded } from "@/lib/welcome";
 
 export type DeskSession = {
   kind: "desk";
@@ -96,6 +97,7 @@ function storedHash(uid: number, kind: "desk" | "operator") {
 export function savePassword(uid: number, kind: "desk" | "operator", password: string) {
   if (kind === "operator") run("UPDATE platform_admins SET password_hash = ? WHERE id = ?", hashPassword(password), uid);
   else run("UPDATE users SET password_hash = ?, login_password = '' WHERE id = ?", hashPassword(password), uid);
+  if (kind === "desk") welcomeNotNeeded(uid);
   run("DELETE FROM password_resets WHERE user_id = ? AND account_kind = ?", uid, kind);
   run("DELETE FROM login_codes WHERE user_id = ? AND account_kind = ?", uid, kind);
 }
@@ -254,7 +256,8 @@ export function authenticate(email: string, password: string) {
     "SELECT id, email, password_hash, role, name FROM users WHERE email = ?",
     normalized,
   );
-  if (user && verifyPassword(password, user.password_hash)) return { ...user, kind: "desk" as const };
+  // An imported subscriber has no password until the welcome email goes out. Checking one anyway takes the same time.
+  if (user && verifyPassword(password, user.password_hash || NO_ACCOUNT_HASH) && user.password_hash) return { ...user, kind: "desk" as const };
   const operator = one<{ id: number; email: string; password_hash: string; name: string }>(
     "SELECT id, email, password_hash, name FROM platform_admins WHERE email = ?",
     normalized,

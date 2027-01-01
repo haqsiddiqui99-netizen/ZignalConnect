@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { promisify } from "util";
 
 const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 
@@ -11,6 +12,14 @@ export function hashPassword(password: string) {
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto.scryptSync(password, salt, 32).toString("hex");
   return `${salt}:${hash}`;
+}
+
+const scrypt = promisify<string, string, number, Buffer>(crypto.scrypt);
+
+/** The same, without holding up every other page while it works. Use it for more than a few at a time. */
+export async function hashPasswordLater(password: string) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  return `${salt}:${(await scrypt(password, salt, 32)).toString("hex")}`;
 }
 
 export function verifyPassword(password: string, stored: string) {

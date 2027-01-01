@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 26;
+const SCHEMA = 27;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -1697,6 +1697,20 @@ function ensureCustomerTaxColumns(db: DatabaseSync) {
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_users_provider ON users(provider_id);
     CREATE INDEX IF NOT EXISTS idx_customers_plan ON customers(plan_id);
+    CREATE INDEX IF NOT EXISTS idx_users_lower_email ON users(lower(email));
+    CREATE INDEX IF NOT EXISTS idx_customers_lower_code ON customers(lower(user_code));
+    CREATE INDEX IF NOT EXISTS idx_customers_lower_line ON customers(lower(line_name));
+    CREATE TABLE IF NOT EXISTS welcome_mails (
+      user_id INTEGER PRIMARY KEY,
+      provider_id INTEGER NOT NULL,
+      batch_id INTEGER NOT NULL DEFAULT 0,
+      since INTEGER NOT NULL,
+      tries INTEGER NOT NULL DEFAULT 0,
+      next_at INTEGER NOT NULL,
+      sent_at INTEGER NOT NULL DEFAULT 0,
+      problem TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_welcome_mails_open ON welcome_mails(sent_at, next_at);
     CREATE TABLE IF NOT EXISTS rate_hits (
       key TEXT NOT NULL,
       at INTEGER NOT NULL

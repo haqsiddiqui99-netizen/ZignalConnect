@@ -1,6 +1,7 @@
 import { reportError } from "@/lib/alerts";
 import { runDailyBackup } from "@/lib/backup";
 import { runMorningReminders } from "@/lib/renewals";
+import { startWelcomes } from "@/lib/welcome";
 
 const globalForJob = globalThis as { morningJob?: boolean };
 
@@ -16,6 +17,7 @@ export function startMorningJob() {
         detail: "It is tried again every hour. Zignal settings shows the backups that were made and which are outside the server.",
       }),
     );
+    startWelcomes();
     void runMorningReminders()
       .then(async (result) => {
         if (result.whatsapp.failed > 0) {

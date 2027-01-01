@@ -3,6 +3,7 @@ import { confirmUpiPayment, rejectUpiPayment, tryLinesNow } from "@/lib/actions"
 import { requireRole } from "@/lib/auth";
 import { countHeldPayments } from "@/lib/payment-import";
 import { claimCheck } from "@/lib/upi-claim";
+import { welcomeReport } from "@/lib/welcome";
 import { BILL_TERMS, OVERAGE_RATE, isBillTerm, limitLabel, planForBook, termQuote, type BillTerm } from "@/lib/entitlements";
 import { formatDate, formatInr, formatSpeed, formatStamp, greeting } from "@/lib/format";
 import { hasBox, listStuckLines } from "@/lib/line-sync";
@@ -44,6 +45,7 @@ export default async function AdminHome({
     const person = getSubscriber(claim.customer_id, session.providerId);
     return { ...claim, check: person ? claimCheck(person, claim) : null };
   });
+  const unwelcomed = welcomeReport(session.providerId).missing.length;
   const stuck = listStuckLines(session.providerId);
   const unnamed = hasBox(session.providerId) ? countNoLineName(session.providerId) : 0;
   const taxed = showsGst(provider?.gstin ?? "") ? 0 : countTaxAdded(session.providerId);
@@ -131,6 +133,12 @@ export default async function AdminHome({
         <p className="banner info">
           {held} imported {held === 1 ? "payment is" : "payments are"} not recorded yet, because {held === 1 ? "it needs" : "they need"} a check.{" "}
           <Link href="/provider/payments">Check {held === 1 ? "it" : "them"}</Link>
+        </p>
+      ) : null}
+      {unwelcomed > 0 ? (
+        <p className="banner info">
+          {unwelcomed} new {unwelcomed === 1 ? "subscriber has" : "subscribers have"} not got the welcome email with their sign-in details.{" "}
+          <Link href="/provider/import#welcome">Show {unwelcomed === 1 ? "it" : "them"}</Link>
         </p>
       ) : null}
       {plans.length === 0 ? (
