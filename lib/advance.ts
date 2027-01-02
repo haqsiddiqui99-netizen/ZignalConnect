@@ -1,4 +1,4 @@
-import { closeBill, openBill, payWith } from "@/lib/balance";
+import { closeBill, moneyFrom, openBill, payWith } from "@/lib/balance";
 import { getDb, many, one, run } from "@/lib/db";
 import { makeRef, nowStamp, todayISO } from "@/lib/format";
 import { renewalAfterPayment } from "@/lib/off-days";
@@ -21,8 +21,8 @@ export function closeCovered(person: Person, by: string, today = todayISO()) {
   try {
     const saved = run(
       `INSERT INTO payments
-        (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items)
-       VALUES (?, 0, ?, ?, ?, ?, ?, ?, 'full', ?)`,
+        (customer_id, amount, method, reference, paid_at, period_start, period_end, note, kind, line_items, paid_from)
+       VALUES (?, 0, ?, ?, ?, ?, ?, ?, 'full', ?, ?)`,
       person.id,
       ADVANCE_METHOD,
       makeRef(),
@@ -31,6 +31,7 @@ export function closeCovered(person: Person, by: string, today = todayISO()) {
       periodEnd,
       `Paid from money received earlier. ${by}`,
       lineItems,
+      moneyFrom(person.id),
     );
     closeBill(person, today, periodEnd, Number(saved.lastInsertRowid), advance);
     db.exec("COMMIT");

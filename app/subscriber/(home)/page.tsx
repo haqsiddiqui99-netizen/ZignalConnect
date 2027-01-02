@@ -264,7 +264,7 @@ export default async function PortalHome({
                     <td>
                       {formatStamp(payment.paid_at)}
                       <div className="fine">{payment.reference}</div>
-                      <Link href={`/subscriber/receipt/${payment.id}`}>Receipt</Link>
+                      <Link href={`/subscriber/receipt/${payment.id}`}>{payment.paid_from ? "Bill" : "Receipt"}</Link>
                     </td>
                     <td>{payment.method}</td>
                     <td className="num">{formatInr(payment.amount)}</td>

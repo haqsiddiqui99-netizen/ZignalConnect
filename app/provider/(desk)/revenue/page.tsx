@@ -195,7 +195,7 @@ export default async function PaymentsPage({
                     <td className="num">{formatInr(payment.amount)}</td>
                     <td>{payment.kind === "partial" ? "Partial" : "Full cycle"}</td>
                     <td>
-                      <Link href={`/provider/receipt/income/${payment.id}`}>Receipt</Link>
+                      <Link href={`/provider/receipt/income/${payment.id}`}>{payment.paid_from ? "Bill" : "Receipt"}</Link>
                     </td>
                   </tr>
                 ))}

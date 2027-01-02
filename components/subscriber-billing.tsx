@@ -611,7 +611,7 @@ export function SubscriberBilling({
                         {payment.note ? <div className="fine">{payment.note}</div> : null}
                       </td>
                       <td>
-                        <Link href={`/provider/receipt/income/${payment.id}`}>Receipt</Link>
+                        <Link href={`/provider/receipt/income/${payment.id}`}>{payment.paid_from ? "Bill" : "Receipt"}</Link>
                       </td>
                     </tr>
                     <tr>
@@ -974,7 +974,7 @@ export function SubscriberBilling({
                     <td>
                       {showDate(payment.billed_from || payment.period_start)} to {showDate(payment.billed_to || payment.period_end)}
                       {payment.note ? <div className="fine">{payment.note}</div> : null}
-                      <Link href={`/provider/receipt/income/${payment.id}`}>Receipt</Link>
+                      <Link href={`/provider/receipt/income/${payment.id}`}>{payment.paid_from ? "Bill" : "Receipt"}</Link>
                     </td>
                     <td>
                       {isOwner && payment.method !== "Advance" ? (

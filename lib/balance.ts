@@ -20,6 +20,18 @@ export function partPaid(customerId: number) {
   return one<{ n: number }>(`SELECT COALESCE(SUM(${MONEY}), 0) AS n FROM payments pay WHERE pay.customer_id = ? AND ${OPEN_MONEY}`, customerId)?.n ?? 0;
 }
 
+/** The ids of the payments that the money still waiting came from, oldest first. A bill that was closed with such money only hands on the rest. */
+export function moneyFrom(customerId: number) {
+  const rows = many<{ id: number; method: string; paid_from: string | null }>(
+    `SELECT pay.id, pay.method, pay.paid_from FROM payments pay WHERE pay.customer_id = ? AND ${OPEN_MONEY} AND ${MONEY} > 0 ORDER BY pay.id`,
+    customerId,
+  );
+  const before = (id: number) =>
+    one<{ id: number | null }>("SELECT MAX(id) AS id FROM payments WHERE customer_id = ? AND kind = 'full' AND method <> ? AND id < ?", customerId, ADVANCE_METHOD, id)?.id;
+  const ids = rows.flatMap((row) => (row.method !== ADVANCE_METHOD ? [row.id] : row.paid_from ? row.paid_from.split(",").map(Number) : [before(row.id) ?? 0]));
+  return [...new Set(ids)].filter(Boolean).join(",");
+}
+
 /** The open bill, what has been received for it, and what is left. `ahead` is money it does not need, which stays for later bills. Use `balance` wherever someone is asked to pay. */
 export function openBill(person: BillPerson & { id: number }) {
   const parts = {
@@ -162,6 +174,8 @@ export function cancelPayment(person: { id: number; renew_date: string }, provid
     paymentId,
   );
   const undoFirst = later.every((payment) => payment.method === ADVANCE_METHOD) ? later.map((payment) => payment.id) : [];
+  // The cancelled receipt is the one that was given, so it is written before the bills it paid open again.
+  incomeDocument(paymentId, { role: "admin", providerId, uid: 0 });
   const db = getDb();
   db.exec("BEGIN");
   try {

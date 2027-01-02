@@ -12,7 +12,7 @@ import { needsSealing, open, seal } from "@/lib/secret-box";
 import { nextFreeUserId, userIdBase } from "@/lib/user-id";
 import { ZIGNAL_ADMIN_EMAIL, ZIGNAL_ADMIN_NAME, ZIGNAL_ADMIN_PASSWORD_HASH } from "@/lib/zignal-admin";
 
-const SCHEMA = 28;
+const SCHEMA = 29;
 const globalForDb = globalThis as unknown as { lumenDb?: DatabaseSync; schema?: number };
 
 function openDatabase() {
@@ -571,15 +571,22 @@ function ensureReceiptSchema(db: DatabaseSync) {
     db.exec("ALTER TABLE payments ADD COLUMN billed_from TEXT NOT NULL DEFAULT ''");
     db.exec("ALTER TABLE payments ADD COLUMN billed_to TEXT NOT NULL DEFAULT ''");
   }
+  // On a bill closed with money received earlier: the ids of the payments that money came from. NULL on payments from before this was kept, whose receipts stay as they were.
+  if (paymentColumns.size > 0 && !paymentColumns.has("paid_from")) {
+    db.exec("ALTER TABLE payments ADD COLUMN paid_from TEXT");
+  }
   // A trigger, so no way of recording a payment can miss its number or use one twice. The year starts on 1 April.
+  // A bill closed with money received earlier brings in nothing, so it gets no number: the money is on an earlier receipt.
   db.exec(`
+    DROP TRIGGER IF EXISTS payment_receipt_no;
+    DROP TRIGGER IF EXISTS payment_from_advance;
     CREATE TABLE IF NOT EXISTS receipt_counters (
       provider_id INTEGER NOT NULL,
       year TEXT NOT NULL,
       last INTEGER NOT NULL,
       PRIMARY KEY (provider_id, year)
     );
-    CREATE TRIGGER IF NOT EXISTS payment_receipt_no AFTER INSERT ON payments WHEN NEW.receipt_no = '' BEGIN
+    CREATE TRIGGER IF NOT EXISTS payment_receipt_no AFTER INSERT ON payments WHEN NEW.receipt_no = '' AND NEW.method <> 'Advance' BEGIN
       INSERT INTO receipt_counters (provider_id, year, last)
         SELECT u.provider_id, printf('%02d-%02d', y.n % 100, (y.n + 1) % 100), 1
         FROM customers c
@@ -596,6 +603,12 @@ function ensureReceiptSchema(db: DatabaseSync) {
           JOIN receipt_counters r ON r.provider_id = u.provider_id AND r.year = printf('%02d-%02d', y.n % 100, (y.n + 1) % 100)
           WHERE c.id = NEW.customer_id
         ),
+        seller_gstin = (SELECT p.gstin FROM customers c JOIN users u ON u.id = c.user_id JOIN providers p ON p.id = u.provider_id WHERE c.id = NEW.customer_id),
+        paid_from = COALESCE(NEW.paid_from, '')
+      WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER payment_from_advance AFTER INSERT ON payments WHEN NEW.method = 'Advance' BEGIN
+      UPDATE payments SET
         seller_gstin = (SELECT p.gstin FROM customers c JOIN users u ON u.id = c.user_id JOIN providers p ON p.id = u.provider_id WHERE c.id = NEW.customer_id)
       WHERE id = NEW.id;
     END;

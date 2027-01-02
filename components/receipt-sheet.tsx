@@ -148,8 +148,8 @@ export function ReceiptSheet({ doc }: { doc: ReceiptDoc }) {
           </tr>
         </thead>
         <tbody>
-          {doc.lines.map((line) => (
-            <tr key={line.description}>
+          {doc.lines.map((line, index) => (
+            <tr key={index}>
               <td>{line.description}</td>
               <td>{line.sac}</td>
               <td className="num">{formatInr(line.amount, 2)}</td>

@@ -1,7 +1,7 @@
 import { many, one, run } from "@/lib/db";
 import { PAID_ONLINE_TOO } from "@/lib/queries";
 import { formatDate, formatInr, formatStamp } from "@/lib/format";
-import { PAID_AHEAD, RECEIVED_EARLIER, closedInvoiceView, gstIncluded, paise, showsGst, type BillLine } from "@/lib/tax";
+import { ADVANCE_METHOD, PAID_AHEAD, RECEIVED_EARLIER, closedInvoiceView, gstIncluded, paise, showsGst, type BillLine } from "@/lib/tax";
 import type { ReceiptDoc } from "@/components/receipt-sheet";
 
 export type DeskCharge = {
@@ -75,6 +75,8 @@ type IncomeRow = {
   receipt_snapshot: string;
   line_items: string;
   receipt_no: string;
+  customer_id: number;
+  paid_from: string | null;
   seller_gstin: string | null;
   user_id: number;
   customer_name: string;
@@ -144,7 +146,78 @@ function partTax(row: IncomeRow, part: BillLine | undefined) {
   return { taxes, taxable: paise(row.amount - taxes.reduce((sum, tax) => sum + tax.cgst + tax.sgst, 0)) };
 }
 
-function buildIncome(row: IncomeRow): ReceiptDoc {
+type ClosedRow = { due: string; line_items: string; billed_to: string; period_end: string };
+
+/**
+ * A payment for several bills that were due closes the oldest one, and the others right after it with what it left over.
+ * Its receipt is for all of them, so their lines are put together here. What is then left over is for later bills,
+ * or for the next bill when that one was due too and the money did not reach.
+ */
+function withOtherBills(row: IncomeRow): { row: IncomeRow; rest: string } {
+  const plain = { row, rest: PAID_AHEAD };
+  if (row.paid_from === null || row.kind !== "full" || row.method === ADVANCE_METHOD) return plain;
+  const own = storedLines(row);
+  let ahead = own.find((line) => line.description === PAID_AHEAD)?.amount ?? 0;
+  if (ahead <= 0) return plain;
+  const received = row.paid_at.slice(0, 10);
+  const lines = own.filter((line) => line.description !== PAID_AHEAD);
+  let last = { billed_to: row.billed_to, period_end: row.period_end };
+  for (const other of many<ClosedRow>(
+    `SELECT COALESCE(json_extract(undo, '$.renewDate'), '') AS due, line_items, billed_to, period_end FROM payments
+     WHERE customer_id = ? AND method = ? AND paid_from = ? AND undo <> '' ORDER BY id`,
+    row.customer_id,
+    ADVANCE_METHOD,
+    String(row.id),
+  )) {
+    const bill = storedLines({ ...row, line_items: other.line_items }).filter((line) => line.description !== RECEIVED_EARLIER);
+    const total = bill.reduce((sum, line) => sum + line.amount, 0);
+    if (!other.due || other.due > received || total > ahead) break;
+    lines.push(...bill);
+    ahead -= total;
+    last = other;
+  }
+  if (ahead > 0) lines.push({ description: PAID_AHEAD, amount: ahead });
+  return {
+    row: { ...row, ...last, billed_from: row.billed_from || row.period_start, line_items: JSON.stringify(lines) },
+    rest: last.period_end && last.period_end <= received ? `Part payment for the bill due ${formatDate(last.period_end)}` : PAID_AHEAD,
+  };
+}
+
+/** A bill that money received earlier paid. Nothing came in, so this shows the bill and where its money is receipted. Its GST is on that receipt, and must not be on two. */
+function paidBill(row: IncomeRow, doc: ReceiptDoc): ReceiptDoc {
+  const stored = storedLines(row).filter((line) => line.description !== RECEIVED_EARLIER);
+  const total = stored.reduce((sum, line) => sum + line.amount, 0);
+  const ids = (row.paid_from ?? "").split(",").filter(Boolean);
+  const numbers = ids.map((id) => {
+    const from = one<{ receipt_no: string }>("SELECT receipt_no FROM payments WHERE id = ?", Number(id));
+    return from?.receipt_no || receiptNumber("SR", Number(id));
+  });
+  const from = numbers.length > 0 ? `${numbers.length === 1 ? "receipt" : "receipts"} ${numbers.join(", ")}` : "";
+  return {
+    ...doc,
+    title: "Paid bill",
+    number: "Not a payment receipt",
+    lines: [
+      ...stored.map((line) => ({ description: line.description, sac: line.gst ? "" : "998422", amount: line.amount })),
+      { description: `Already paid${from ? `, ${from}` : ""}`, sac: "", amount: -total },
+    ],
+    taxable: 0,
+    total: 0,
+    taxes: [],
+    method: "money received earlier",
+    reference: from,
+    note: `No new money came in with this bill.${showsGst(row.seller_gstin) ? " Its GST is on the receipt for the money." : ""}`,
+  };
+}
+
+function buildIncome(saved: IncomeRow): ReceiptDoc {
+  const { row, rest } = withOtherBills(saved);
+  const doc = incomeReceipt(row);
+  if (row.method === ADVANCE_METHOD && row.paid_from) return paidBill(row, doc);
+  return rest === PAID_AHEAD ? doc : { ...doc, lines: doc.lines.map((line) => (line.description === PAID_AHEAD ? { ...line, description: rest } : line)) };
+}
+
+function incomeReceipt(row: IncomeRow): ReceiptDoc {
   const partial = row.kind === "partial" ? "Partial payment toward " : "";
   const kept = storedLines(row);
   const gst = showsGst(row.seller_gstin);
@@ -218,7 +291,7 @@ function cancelledDocument(paymentId: number, viewer: { role: "admin" | "custome
 export function incomeDocument(paymentId: number, viewer: { role: "admin" | "customer"; providerId: number; uid: number }) {
   const row = one<IncomeRow>(
     `SELECT pay.id, pay.amount, pay.method, pay.reference, pay.paid_at, pay.period_start, pay.period_end, pay.billed_from, pay.billed_to,
-            pay.note, pay.kind, pay.receipt_snapshot, pay.line_items, pay.receipt_no, pay.seller_gstin, u.id AS user_id, u.name AS customer_name, u.email,
+            pay.note, pay.kind, pay.receipt_snapshot, pay.line_items, pay.receipt_no, pay.seller_gstin, pay.customer_id, pay.paid_from, u.id AS user_id, u.name AS customer_name, u.email,
             c.mobile, c.address, c.city, c.pincode, c.state, c.country, p.name AS plan_name, pr.id AS provider_id, pr.name AS isp_name,
             pr.gstin, pr.address AS isp_address, pr.city AS isp_city, pr.state AS isp_state, pr.country AS isp_country,
             pr.support_phone, pr.logo_letter

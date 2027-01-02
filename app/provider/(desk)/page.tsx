@@ -421,7 +421,7 @@ export default async function AdminHome({
                       <td>
                         {formatDate(payment.paid_at)}
                         <div className="fine">
-                          <Link href={`/provider/receipt/income/${payment.id}`}>Receipt</Link>
+                          <Link href={`/provider/receipt/income/${payment.id}`}>{payment.paid_from ? "Bill" : "Receipt"}</Link>
                         </div>
                       </td>
                     </tr>

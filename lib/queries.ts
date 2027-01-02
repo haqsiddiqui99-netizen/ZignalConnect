@@ -149,6 +149,8 @@ export type Payment = {
   /** Money above the bill, kept for later bills. */
   advance: number;
   receipt_no: string;
+  /** The payments whose money closed this bill, when nothing new came in. */
+  paid_from: string | null;
   seller_gstin: string | null;
 };
 

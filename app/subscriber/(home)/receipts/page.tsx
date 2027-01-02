@@ -48,7 +48,7 @@ export default async function HistoryPage() {
                       {payment.reference}
                       {payment.note ? <div className="fine">{payment.note}</div> : null}
                       <div>
-                        <Link href={`/subscriber/receipt/${payment.id}`}>Receipt</Link>
+                        <Link href={`/subscriber/receipt/${payment.id}`}>{payment.paid_from ? "Bill" : "Receipt"}</Link>
                       </div>
                     </td>
                     <td>{payment.method}</td>

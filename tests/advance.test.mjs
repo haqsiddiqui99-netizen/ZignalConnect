@@ -32,7 +32,8 @@ test("each covered bill closes by itself on its due date, until the money is use
   assert.deepEqual(out.closedOn, [[1, 0, "Advance", out.months[1], 0], [1, 0, "Advance", out.months[2], 1000]]);
   assert.deepEqual(out.none, [0, { due: 1000, partPaid: 0, balance: 1000, ahead: 0, covered: false }]);
   assert.equal(out.creditReceipt.total, 0);
-  assert.match(out.creditReceipt.lines[0].description, /^Balance of ₹1,000 bill, after ₹1,000 received earlier/);
+  assert.deepEqual(out.creditReceipt.lines.map((line) => line.amount), [1000, -1000]);
+  assert.match(out.creditReceipt.lines[1].description, /^Already paid, receipt SR/);
   assert.equal(out.creditInvoice.tax.grand, 1000);
 });
 
