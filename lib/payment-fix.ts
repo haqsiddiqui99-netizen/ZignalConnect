@@ -2,6 +2,7 @@ import { lastFullPayment, openBill, partLine, reopenBill, type Undo } from "@/li
 import { recordPaymentChange, trackBilling } from "@/lib/billing-history";
 import { getDb, one, run } from "@/lib/db";
 import { formatDate, formatInr, todayISO } from "@/lib/format";
+import { receiptYear, receivedStamp } from "@/lib/payment-date";
 import type { Subscriber } from "@/lib/queries";
 import { ADVANCE_METHOD, BALANCE_MOVED, BALANCE_WAIVED, PAID_AHEAD, type BillLine } from "@/lib/tax";
 
@@ -16,6 +17,8 @@ type Row = {
   method: string;
   note: string;
   reference: string;
+  paid_at: string;
+  period_start: string;
   period_end: string;
   billed_from: string;
   billed_to: string;
@@ -29,7 +32,7 @@ export type Rest = "due" | "waived";
 
 const read = (id: number, customerId: number) =>
   one<Row>(
-    "SELECT id, amount, method, note, reference, period_end, billed_from, billed_to, kind, undo, advance, COALESCE(line_items, '') AS line_items FROM payments WHERE id = ? AND customer_id = ?",
+    "SELECT id, amount, method, note, reference, paid_at, period_start, period_end, billed_from, billed_to, kind, undo, advance, COALESCE(line_items, '') AS line_items FROM payments WHERE id = ? AND customer_id = ?",
     id,
     customerId,
   );
@@ -92,11 +95,17 @@ function addRest(person: Subscriber, rest: number, payment: Row) {
 export type Correction = { ok: true; notice: string; reopened: boolean } | { ok: false; error: string };
 
 /** Saves a corrected payment. `rest` is what happens to money the bill still needed. Everything is saved together, or nothing. */
-export function correctPayment(person: Subscriber, paymentId: number, next: { amount: number; method: string; note: string }, rest: Rest | "", by: string): Correction {
+export function correctPayment(person: Subscriber, paymentId: number, next: { amount: number; method: string; note: string; receivedOn?: string }, rest: Rest | "", by: string): Correction {
   const payment = read(paymentId, person.id);
   if (!payment) return { ok: false, error: "That payment was not found on this account." };
   if (payment.method === ADVANCE_METHOD) return { ok: false, error: "This bill was paid with money received earlier. Edit or cancel the payment that money came from." };
+  const wasOn = payment.paid_at.slice(0, 10);
+  const receivedOn = next.receivedOn || wasOn;
+  if (receiptYear(receivedOn) !== receiptYear(wasOn)) {
+    return { ok: false, error: "That day is in another financial year, and the receipt number belongs to its year. Cancel this payment, then record it again with the right day." };
+  }
   const fields = [
+    { field: "Received on", from: formatDate(wasOn), to: formatDate(receivedOn) },
     { field: "Amount", from: formatInr(payment.amount), to: formatInr(next.amount) },
     { field: "Method", from: payment.method, to: next.method },
     { field: "Note", from: payment.note || "—", to: next.note || "—" },
@@ -168,6 +177,11 @@ export function correctPayment(person: Subscriber, paymentId: number, next: { am
       if (listed) saved.line_items = JSON.stringify(bill);
       if (payment.undo) saved.advance = payment.advance - wasFresh + over;
       if (saved.advance > 0) notice += ` ${formatInr(saved.advance)} is kept for later bills.`;
+    }
+    if (receivedOn !== wasOn) {
+      // The period starts on the due date, or on the day received when that is earlier. Ratings compare the two.
+      const due = payment.undo ? (JSON.parse(payment.undo) as Undo).renewDate : payment.period_start < wasOn ? payment.period_start : receivedOn;
+      run("UPDATE payments SET paid_at = ?, period_start = ? WHERE id = ?", receivedStamp(receivedOn), due > receivedOn ? receivedOn : due, payment.id);
     }
     run(
       "UPDATE payments SET amount = ?, method = ?, note = ?, kind = ?, advance = ?, line_items = ?, undo = ?, period_end = ?, receipt_snapshot = '' WHERE id = ? AND customer_id = ?",

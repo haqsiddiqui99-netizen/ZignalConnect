@@ -49,7 +49,7 @@ const hand = (day, listed = today) => {
   byHand(day);
   return load(row(a, 1000, listed, "B1")).held;
 };
-out.window = [hand(addDays(today, -2)), hand(addDays(today, -1)), hand(today), hand(today, addDays(today, -3)), hand(today, addDays(today, -4))];
+out.window = [hand(addDays(today, -2)), hand(addDays(today, -1)), hand(today), hand(today, addDays(today, -3)), ...[-4, -27, -28].map((days) => hand(today, addDays(today, days)))];
 start();
 byHand(today);
 out.repeat = [load(row(a, 1000, today, "B1")), held()[0].reasons, paid().length, person().renew_date === due];

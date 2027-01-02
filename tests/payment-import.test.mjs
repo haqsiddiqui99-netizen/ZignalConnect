@@ -37,7 +37,8 @@ test("a date in the future is refused, and one over a year old is asked about", 
 });
 
 test("money already recorded by hand is held, not recorded again", () => {
-  assert.deepEqual(out.window, [0, 1, 1, 1, 0]);
+  // Typed in up to 27 days after the bank received it. The next monthly payment is not the same money.
+  assert.deepEqual(out.window, [0, 1, 1, 1, 1, 1, 0]);
   const [counts, reasons, paid, stayed] = out.repeat;
   assert.deepEqual([counts.imported, counts.held, paid, stayed], [0, 1, 1, true]);
   assert.match(reasons[0], /already has a payment of ₹1,000 by UPI, .* · 18:00 \(GPay\)/);

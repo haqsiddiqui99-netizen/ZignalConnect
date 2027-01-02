@@ -4,9 +4,10 @@ import { owedBy } from "@/lib/owed";
 import type { SheetRow } from "@/lib/catalogue-book";
 import { normalizeDate, wholeUnits } from "@/lib/csv";
 import { getDb, many, one, run } from "@/lib/db";
-import { addDays, formatDate, formatInr, formatStamp, makeRef, nowStamp, todayISO } from "@/lib/format";
+import { formatDate, formatInr, formatStamp, makeRef, nowStamp, todayISO } from "@/lib/format";
 import { renewalAfterPayment } from "@/lib/off-days";
 import { paymentSource } from "@/lib/payment-book";
+import { isOld, samePayment } from "@/lib/payment-date";
 import { getSubscriber, getUpiClaim } from "@/lib/queries";
 import { applyClaim, claimCheck } from "@/lib/upi-claim";
 import { normalizeUserId } from "@/lib/user-id";
@@ -19,11 +20,6 @@ import { normalizeUserId } from "@/lib/user-id";
 /** `reference` is the transaction id from the file, or blank. */
 export type FilePayment = { customerId: number; amount: number; method: string; paidOn: string; reference: string };
 type Person = NonNullable<ReturnType<typeof getSubscriber>>;
-
-/** Older than this is more often a typing mistake in the year than a real payment. */
-const OLD_DAYS = 365;
-/** Staff often record a payment by hand a few days after the bank received it. */
-const HAND_DAYS_LATER = 3;
 
 function phoneDigits(value: string) {
   const digits = value.replace(/\D/g, "");
@@ -79,6 +75,18 @@ export function referenceUsed(providerId: number, reference: string) {
   );
 }
 
+/** Why a UPI or bank reference typed by the desk cannot be used, or "". */
+export function referenceProblem(providerId: number, reference: string) {
+  if (reference.length > 64) return "That reference is too long.";
+  if (referenceUsed(providerId, reference)) return `A payment with reference ${reference} is already recorded, so this one was not saved.`;
+  const claim = claimFor(providerId, reference);
+  if (claim) return `${claim.customer_name} reported reference ${reference}. Confirm it on the Overview screen instead.`;
+  if (one("SELECT id FROM import_held WHERE provider_id = ? AND status = 'waiting' AND lower(reference) = lower(?)", providerId, reference)) {
+    return `Reference ${reference} came with an imported bank list and is waiting for your answer on the payment import page.`;
+  }
+  return "";
+}
+
 /** Why the row is certainly there already, or "". */
 function recordedAlready(providerId: number, pay: FilePayment) {
   if (pay.reference) {
@@ -117,18 +125,11 @@ export function paymentDoubts(providerId: number, person: Person, pay: FilePayme
     keys.push(...key);
   };
 
-  if (pay.paidOn < addDays(today, -OLD_DAYS)) doubt(`The date, ${formatDate(pay.paidOn)}, is more than a year ago.`, "old");
+  if (isOld(pay.paidOn, today)) doubt(`The date, ${formatDate(pay.paidOn)}, is more than a year ago.`, "old");
 
-  const same = one<{ id: number; method: string; paid_at: string; note: string }>(
-    "SELECT id, method, paid_at, note FROM payments WHERE customer_id = ? AND amount = ? AND substr(paid_at, 1, 10) BETWEEN ? AND ? ORDER BY id DESC LIMIT 1",
-    person.id,
-    pay.amount,
-    addDays(pay.paidOn, -1),
-    addDays(pay.paidOn, HAND_DAYS_LATER),
-  );
+  const same = samePayment(person.id, pay.amount, pay.paidOn);
   if (same) {
-    const when = same.paid_at.endsWith(" 00:00") ? formatDate(same.paid_at) : formatStamp(same.paid_at);
-    doubt(`${person.name} already has a payment of ${formatInr(pay.amount)} by ${same.method}, ${when}${same.note ? ` (${same.note})` : ""}.`, "same", same.id);
+    doubt(`${person.name} already has a payment of ${formatInr(pay.amount)} by ${same.method}, ${formatStamp(same.paid_at)}${same.note ? ` (${same.note})` : ""}.`, "same", same.id);
   }
 
   const claim = claimFor(providerId, pay.reference);

@@ -79,6 +79,7 @@ import { billClock, blankChargeAmount, mainPlanAmount, parseChargeTax, readBillS
 import { backUpNow } from "@/lib/backup";
 import { applyPayment, cancelPayment, closeBill, keepPeriod, openBill, payWith } from "@/lib/balance";
 import { doublePayment } from "@/lib/double-payment";
+import { isOld, receivedProblem, receivedStamp } from "@/lib/payment-date";
 import { closeCovered, closeDue } from "@/lib/advance";
 import { checkPromo } from "@/lib/promo";
 import { queueWelcome, retryWelcomes, startWelcomes } from "@/lib/welcome";
@@ -88,7 +89,7 @@ import { billingSnapshot, recordBillingChanges, subscribersOnPlan, trackBilling 
 import { emailableDues, filterDues, isDueView, listDues, recordDueReminder, recordReminder, whatsAppableDues } from "@/lib/dues";
 import { readCustomerWorkbook } from "@/lib/customer-book";
 import { readPaymentWorkbook } from "@/lib/payment-book";
-import { importPaymentRows, recordHeld, referenceUsed, skipHeld } from "@/lib/payment-import";
+import { importPaymentRows, recordHeld, referenceProblem, referenceUsed, skipHeld } from "@/lib/payment-import";
 import { accountCategoryFromImport, collectOptions, findPlanCoupon, getPlatformProfile, getProvider, getSubscriber, listCustomerCharges, listCustomerExtraPlans, getSubscriberByUserId, getUpiClaim, getUsage, isAccountCategory, lineNameOwner, maskAccount, listOpenDesks, offerAudience, offersSentToday, readAudience, suggestUserId, SUPPORT_PRIORITIES, SUPPORT_TOPICS, userIdTaken, codeTaken, nextFreeCatalogueCode } from "@/lib/queries";
 import { isValidUserId, normalizeUserId, USER_ID_RULE } from "@/lib/user-id";
 import { SUPPORT_STATUSES, supportIsFinished } from "@/lib/support";
@@ -1030,21 +1031,32 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
   }
   if (!methods.includes(method)) go(`/provider/subscriber/${id}`, { tab: "billing", error: "Choose a payment method." });
   if (note.length > 200) go(`/provider/subscriber/${id}`, { tab: "billing", error: "Keep the payment note short." });
-  const double = doublePayment(current, amount, readText(formData, "renew_date"));
+  const today = todayISO();
+  const receivedOn = readText(formData, "received_on") || today;
+  const wrongDay = receivedProblem(receivedOn, today);
+  if (wrongDay) return { error: wrongDay, field: "received_on" };
+  const typed = readText(formData, "reference");
+  // UPI apps show the number in groups.
+  const bankRef = /^[\d\s]+$/.test(typed) ? typed.replace(/\s+/g, "") : typed;
+  const wrongRef = bankRef ? referenceProblem(session.providerId, bankRef) : "";
+  if (wrongRef) return { error: wrongRef, field: "reference" };
+  const double = doublePayment(current, amount, readText(formData, "renew_date"), receivedOn);
+  const old = isOld(receivedOn, today);
   // A typing mistake here would stop reminders for months, so extra money is checked before it is kept.
   const { balance } = owedBy(current);
   const extra = Math.max(0, amount - balance);
-  const token = `${double?.token ?? ""}|${extra}`;
-  if ((double || extra > 0) && readText(formData, "separate_payment") !== token) {
+  const token = `${double?.token ?? ""}|${extra}|${old ? receivedOn : ""}`;
+  if ((double || extra > 0 || old) && readText(formData, "separate_payment") !== token) {
     const more = extra > 0 ? `${balance > 0 ? `The amount due is ${formatInr(balance)}. ${formatInr(extra)} is extra` : `Nothing is due now, so all of ${formatInr(amount)} is extra`} and ${current.left_on ? "this subscriber has left, so it would have to be returned" : "will be kept for later bills"}.` : "";
-    return { error: [more, double ? double.text : "Nothing is saved yet. Check the amount."].filter(Boolean).join(" "), confirm: { name: "separate_payment", value: token, label: `Record ${formatInr(amount)} anyway` } };
+    const long = old ? `${formatDate(receivedOn)} is more than a year ago.` : "";
+    return { error: [long, more, double ? double.text : `Nothing is saved yet. Check ${old ? (extra > 0 ? "the day and the amount" : "the day") : "the amount"}.`].filter(Boolean).join(" "), confirm: { name: "separate_payment", value: token, label: `Record ${formatInr(amount)} anyway` } };
   }
 
-  const today = todayISO();
-  const periodStart = current.renew_date > today ? today : current.renew_date;
+  const periodStart = current.renew_date > receivedOn ? receivedOn : current.renew_date;
   const { kind, lineItems, advance } = applyPayment(current, amount);
+  // Counted to today, not to the day received, because the line comes back on now.
   const periodEnd = kind === "full" ? renewalAfterPayment(current, today) : current.renew_date;
-  const reference = makeRef();
+  const reference = bankRef || makeRef();
 
   const db = getDb();
   let paymentId = 0;
@@ -1058,7 +1070,7 @@ export async function recordPayment(formData: FormData): Promise<FormProblem> {
       amount,
       method,
       reference,
-      nowStamp(),
+      receivedStamp(receivedOn, today),
       periodStart,
       periodEnd,
       note || `Recorded by ${session.name}`,
@@ -1484,7 +1496,7 @@ export async function deleteCustomerDiscount(formData: FormData) {
   billingGo(current.id, { notice: "Discount removed." });
 }
 
-export async function updatePaymentDetails(formData: FormData) {
+export async function updatePaymentDetails(formData: FormData): Promise<FormProblem> {
   const session = await requireRole("admin");
   const current = billingCustomer(session.providerId, formData);
   const paymentId = Number(formData.get("payment_id"));
@@ -1499,7 +1511,16 @@ export async function updatePaymentDetails(formData: FormData) {
   if (!methods.includes(method) && method !== was) billingGo(current.id, { tab: "payment", line: back, error: "Choose a payment method." });
   if (note.length > 200) billingGo(current.id, { tab: "payment", line: back, error: "Keep the payment note short." });
   const rest = readText(formData, "rest");
-  const result = correctPayment(current, paymentId, { amount, method, note }, rest === "due" || rest === "waived" ? rest : "", session.name);
+  const receivedOn = readText(formData, "received_on");
+  const savedOn = one<{ day: string }>("SELECT substr(paid_at, 1, 10) AS day FROM payments WHERE id = ? AND customer_id = ?", paymentId, current.id)?.day;
+  if (receivedOn && receivedOn !== savedOn) {
+    const wrongDay = receivedProblem(receivedOn);
+    if (wrongDay) return { error: wrongDay, field: "received_on" };
+    if (isOld(receivedOn) && readText(formData, "old_day") !== receivedOn) {
+      return { error: `${formatDate(receivedOn)} is more than a year ago. Nothing is saved yet.`, confirm: { name: "old_day", value: receivedOn, label: `Use ${formatDate(receivedOn)}` } };
+    }
+  }
+  const result = correctPayment(current, paymentId, { amount, method, note, receivedOn }, rest === "due" || rest === "waived" ? rest : "", session.name);
   if (!result.ok) billingGo(current.id, { tab: "payment", line: back, error: result.error });
   refresh();
   billingGo(current.id, { tab: "payment", notice: result.notice });

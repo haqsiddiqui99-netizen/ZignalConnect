@@ -406,9 +406,20 @@ export function SubscriberBilling({
               </select>
             </label>
           </div>
+          <div className="row-2">
+            <label className="field">
+              <span>Received on</span>
+              <input name="received_on" type="date" required max={today} defaultValue={today} />
+            </label>
+            <label className="field">
+              <span>UPI or bank reference (optional)</span>
+              <input name="reference" maxLength={64} autoComplete="off" />
+            </label>
+          </div>
+          <p className="fine">The day received goes on the receipt and in the reports. It does not change the bill day.</p>
           <label className="field">
             <span>Note</span>
-            <input name="note" placeholder="Receipt number, UPI reference, who paid" />
+            <input name="note" placeholder="Receipt number, who paid" />
           </label>
           {bill.due > 0 && person.left_on ? <p className="fine">After full payment the final bill is closed. The line stays off.</p> : null}
           {bill.due > 0 && !person.left_on ? (
@@ -1020,6 +1031,10 @@ export function SubscriberBilling({
                   </select>
                 </label>
               </EditAmount>
+              <label className="field">
+                <span>Received on</span>
+                <input name="received_on" type="date" required max={today} defaultValue={payment.paid_at.slice(0, 10)} />
+              </label>
               <label className="field">
                 <span>Note</span>
                 <input name="note" maxLength={200} defaultValue={payment.note} />

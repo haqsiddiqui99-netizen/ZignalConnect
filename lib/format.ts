@@ -97,7 +97,8 @@ export function formatDate(iso: string) {
 
 export function formatStamp(stamp: string) {
   const [date, time] = stamp.split(" ");
-  return time ? `${formatDate(date)} · ${time}` : formatDate(date);
+  // A payment dated by hand or from a bank list has a day but no time.
+  return time && time !== "00:00" ? `${formatDate(date)} · ${time}` : formatDate(date);
 }
 
 export function formatClock(stamp: string) {
